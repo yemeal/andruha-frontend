@@ -4,18 +4,20 @@ export type CurrentUser = {
   role: string;
   createdAt: string;
 };
-export type Profile = {
+export type PublicProfile = {
   user_id: string;
   username: string | null;
   display_name: string;
   bio: string | null;
   avatar_key: string | null;
+  is_verified: boolean;
+};
+export type Profile = PublicProfile & {
+  status: "ACTIVE" | "DISABLED" | "BLOCKED";
+  created_at: string;
+  updated_at: string | null;
   version: number;
 };
-export type PublicProfile = Pick<
-  Profile,
-  "user_id" | "username" | "display_name" | "bio" | "avatar_key"
->;
 export type RegistrationResult = {
   userId: string;
   registrationId?: string;
@@ -27,6 +29,7 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     detail: string,
+    public retryAt = 0,
   ) {
     super(detail);
   }
@@ -44,34 +47,49 @@ async function request(path: string, init: RequestInit = {}) {
       },
     });
   } catch {
+    init.signal?.throwIfAborted();
     throw new ApiError(
       0,
       "network.unavailable",
-      "Не удалось связаться с сервером. Проверьте подключение и попробуйте снова.",
+      "нет связи с сервером. проверьте подключение.",
     );
   }
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as {
+    const body = (await response.json().catch(() => null)) as {
       code?: string;
-      detail?: string;
-    };
+      detail?: unknown;
+    } | null;
+    const retryAfter = response.headers.get("Retry-After");
+    const retryAt =
+      retryAfter === null
+        ? 0
+        : /^\d+$/.test(retryAfter)
+          ? Date.now() + Number(retryAfter) * 1000
+          : Date.parse(retryAfter) || 0;
     throw new ApiError(
       response.status,
-      body.code ?? "request.failed",
-      body.detail ?? "Сервер не смог выполнить запрос.",
+      body?.code ?? "request.failed",
+      typeof body?.detail === "string"
+        ? body.detail
+        : "сервер не смог выполнить запрос.",
+      retryAt,
     );
   }
   return response;
 }
 
 let refreshPromise: Promise<void> | null = null;
+let logoutPromise: Promise<void> | null = null;
+let accessGeneration = 0;
 async function refreshSession() {
   if (!refreshPromise) {
     refreshPromise = request("/api/v1/auth/refresh", {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
     })
-      .then(() => undefined)
+      .then(() => {
+        accessGeneration++;
+      })
       .finally(() => {
         refreshPromise = null;
       });
@@ -79,12 +97,17 @@ async function refreshSession() {
   return refreshPromise;
 }
 
-async function authenticated(path: string, init: RequestInit = {}) {
+export async function authenticated(path: string, init: RequestInit = {}) {
+  const generation = accessGeneration;
   try {
     return await request(path, init);
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error;
-    await refreshSession();
+    init.signal?.throwIfAborted();
+    if (logoutPromise)
+      throw new DOMException("Session is closing", "AbortError");
+    if (generation === accessGeneration) await refreshSession();
+    init.signal?.throwIfAborted();
     return request(path, init);
   }
 }
@@ -107,28 +130,42 @@ export async function login(email: string, password: string) {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
+  accessGeneration++;
 }
 
 export async function logout() {
-  await request("/api/v1/auth/logout", { method: "POST" });
+  if (!logoutPromise) {
+    logoutPromise = (async () => {
+      await refreshPromise?.catch(() => undefined);
+      await request("/api/v1/auth/logout", { method: "POST" });
+      accessGeneration++;
+    })().finally(() => {
+      logoutPromise = null;
+    });
+  }
+  return logoutPromise;
 }
 
-export async function getCurrentUser(): Promise<CurrentUser> {
-  const response = await authenticated("/api/v1/auth/me");
+export async function getCurrentUser(
+  signal?: AbortSignal,
+): Promise<CurrentUser> {
+  const response = await authenticated("/api/v1/auth/me", { signal });
   return response.json();
 }
 
-export async function getMyProfile(): Promise<Profile> {
-  const response = await authenticated("/api/v1/profiles/me");
+export async function getMyProfile(signal?: AbortSignal): Promise<Profile> {
+  const response = await authenticated("/api/v1/profiles/me", { signal });
   return response.json();
 }
 
 export async function updateMyProfile(
   profile: Profile,
   data: { display_name?: string; username?: string; bio?: string | null },
+  signal?: AbortSignal,
 ): Promise<Profile> {
   const response = await authenticated("/api/v1/profiles/me", {
     method: "PATCH",
+    signal,
     headers: {
       "If-Match": `"${profile.version}"`,
       "Idempotency-Key": crypto.randomUUID(),
@@ -138,33 +175,44 @@ export async function updateMyProfile(
   return response.json();
 }
 
-export async function findProfile(username: string): Promise<PublicProfile> {
+export async function findProfile(
+  username: string,
+  signal?: AbortSignal,
+): Promise<PublicProfile> {
   const response = await authenticated(
     `/api/v1/profiles?username=${encodeURIComponent(username)}`,
+    { signal },
+  );
+  return response.json();
+}
+
+export async function getPublicProfile(
+  id: string,
+  signal: AbortSignal,
+): Promise<PublicProfile> {
+  const response = await authenticated(
+    `/api/v1/profiles/${encodeURIComponent(id)}`,
+    { signal },
   );
   return response.json();
 }
 
 export function humanError(error: unknown) {
-  if (!(error instanceof ApiError))
-    return "Что-то пошло не так. Попробуйте ещё раз.";
+  const fallback = "не удалось выполнить запрос. попробуйте ещё раз.";
+  if (!(error instanceof ApiError)) return fallback;
   const messages: Record<string, string> = {
     "auth.email_already_exists":
-      "Этот адрес уже зарегистрирован. Попробуйте войти.",
-    "auth.invalid_credentials": "Почта или пароль не подошли.",
+      "этот адрес уже зарегистрирован. попробуйте войти.",
+    "auth.invalid_credentials": "неверная почта или пароль.",
     "auth.profile_provisioning_unavailable":
-      "Профиль пока создаётся. Повторите запрос чуть позже.",
-    "auth.idempotency_request_in_progress":
-      "Запрос ещё обрабатывается. Подождите пару секунд.",
-    "request.validation_error": "Проверьте данные в форме.",
+      "профиль пока создаётся. повторите запрос чуть позже.",
+    "auth.idempotency_request_in_progress": "запрос ещё обрабатывается.",
+    "request.validation_error": "проверьте данные в форме.",
   };
-  if (error.status === 404) return "Пользователь с таким ником не найден.";
+  if (error.status === 404) return "пользователь с таким ником не найден.";
   if (error.status === 503)
-    return "Сервис временно недоступен. Попробуйте позже.";
+    return "сервис временно недоступен. попробуйте позже.";
   return (
-    messages[error.code] ??
-    (error.status === 0
-      ? error.message
-      : "Не удалось выполнить запрос. Попробуйте ещё раз.")
+    messages[error.code] ?? (error.status === 0 ? error.message : fallback)
   );
 }
