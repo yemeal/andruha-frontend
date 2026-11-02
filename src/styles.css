@@ -737,30 +737,11 @@ textarea {
 }
 .auth-scene {
   min-height: 100svh;
-  background: var(--violet);
+  background: var(--violet-surface);
   color: white;
   padding: 48px clamp(35px, 6vw, 105px);
   position: relative;
   overflow: hidden;
-}
-.auth-scene-register {
-  background: #5158c9;
-}
-.auth-scene-copy {
-  position: relative;
-  z-index: 2;
-  margin-top: clamp(70px, 11vh, 140px);
-}
-.auth-scene-copy h1 {
-  font-size: clamp(60px, 6vw, 100px);
-  font-weight: 800;
-  letter-spacing: -0.075em;
-  margin: 25px 0 20px;
-}
-.auth-scene-copy > p:last-child {
-  font-size: 18px;
-  line-height: 1.5;
-  max-width: 340px;
 }
 .auth-scene-fox {
   position: absolute;
@@ -772,13 +753,6 @@ textarea {
 .auth-scene-register .auth-scene-fox {
   width: min(73%, 560px);
   bottom: 0;
-}
-.auth-scene-foot {
-  position: absolute;
-  left: clamp(35px, 6vw, 105px);
-  bottom: 31px;
-  font-size: 12px;
-  opacity: 0.84;
 }
 .auth-content {
   position: relative;
@@ -803,16 +777,10 @@ textarea {
   width: min(100%, 420px);
   padding: 30px 0;
 }
-.auth-card h2 {
+.auth-card h1 {
   font-size: clamp(40px, 4vw, 58px);
   letter-spacing: -0.06em;
   margin: 20px 0 9px;
-}
-.auth-subtitle {
-  color: var(--muted);
-  font-size: 16px;
-  line-height: 1.5;
-  margin-bottom: 31px;
 }
 .field-label {
   display: block;
@@ -822,7 +790,8 @@ textarea {
   margin-top: 20px;
 }
 .field-label input,
-.field-label textarea {
+.field-label textarea,
+.field-label select {
   display: block;
   width: 100%;
   margin-top: 9px;
@@ -844,7 +813,8 @@ textarea {
   line-height: 1.5;
 }
 .field-label input:focus,
-.field-label textarea:focus {
+.field-label textarea:focus,
+.field-label select:focus {
   border-color: var(--violet);
   background: #fff;
   outline: 2px solid #bcc1ff;
@@ -864,7 +834,7 @@ textarea {
   color: #fff;
   padding: 0 19px;
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
   font-size: 16px;
   font-weight: 600;
@@ -898,18 +868,12 @@ textarea {
   line-height: 1.45;
 }
 .form-error {
-  color: #a23438;
-  background: #fff0ef;
+  color: #4a4d78;
+  background: #f1f0fa;
 }
 .form-pending {
-  color: #615008;
-  background: #fff8dc;
-}
-.auth-aside-note {
-  position: absolute;
-  bottom: 29px;
-  color: #a6a7b0;
-  font-size: 12px;
+  color: #4a4d78;
+  background: #f1f0fa;
 }
 /* Messenger */
 .messenger {

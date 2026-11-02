@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
-import { ArrowLeft, ArrowUpRight } from "@lucide/vue";
+import { ArrowLeft } from "@lucide/vue";
 import { getCurrentUser, humanError, login, register } from "../api";
 
 const props = defineProps<{ kind: "login" | "register" }>();
@@ -31,7 +31,7 @@ function resetKey() {
 async function submit() {
   error.value = "";
   if (isRegister.value && password.value !== confirm.value) {
-    error.value = "Пароли не совпадают.";
+    error.value = "пароли не совпадают.";
     return;
   }
   busy.value = true;
@@ -66,54 +66,28 @@ async function submit() {
       <RouterLink
         class="brand brand-light"
         to="/"
-        aria-label="Андрюха — на главную"
+        aria-label="андрюха, на главную"
         >андрюха<span class="brand-dot">.</span></RouterLink
       >
-      <div class="auth-scene-copy">
-        <p class="eyebrow">
-          <span class="eyebrow-square" />
-          {{ isRegister ? "Добро пожаловать" : "Свои рядом" }}
-        </p>
-        <h1 v-if="isRegister">Давай<br />знакомиться.</h1>
-        <h1 v-else>Уже почти<br />дома.</h1>
-        <p>
-          {{
-            isRegister
-              ? "Хорошие разговоры начинаются с простого привет."
-              : "Заходи. Твои люди где-то совсем рядом."
-          }}
-        </p>
-      </div>
       <img
         :src="isRegister ? '/fox-envelope.png' : '/fox-front.png'"
         :alt="
           isRegister
-            ? 'Белоснежный лис держит коралловый конверт'
-            : 'Белоснежный лис смотрит прямо на вас'
+            ? 'белоснежный лис держит письмо'
+            : 'белоснежный лис смотрит прямо на вас'
         "
         class="auth-scene-fox"
       />
-      <small class="auth-scene-foot">Ближе, даже издалека.</small>
     </aside>
     <section class="auth-content">
       <RouterLink class="back-link" to="/"
-        ><ArrowLeft :size="18" /> На главную</RouterLink
+        ><ArrowLeft :size="18" /> на главную</RouterLink
       >
       <div class="auth-card">
-        <p class="eyebrow dark-eyebrow">
-          <span class="eyebrow-square" /> Твой уголок интернета
-        </p>
-        <h2>{{ isRegister ? "Рады знакомству" : "С возвращением" }}</h2>
-        <p class="auth-subtitle">
-          {{
-            isRegister
-              ? "Создай аккаунт — а дальше разберёмся вместе."
-              : "Твои разговоры продолжаются здесь."
-          }}
-        </p>
+        <h1>{{ isRegister ? "регистрация" : "вход" }}</h1>
         <form @submit.prevent="submit">
           <label class="field-label"
-            >Почта<input
+            >почта<input
               v-model="email"
               type="email"
               autocomplete="email"
@@ -122,54 +96,45 @@ async function submit() {
               @input="resetKey"
           /></label>
           <label class="field-label"
-            >Пароль<input
+            >пароль<input
               v-model="password"
               type="password"
               :autocomplete="isRegister ? 'new-password' : 'current-password'"
               :minlength="isRegister ? 8 : 1"
               maxlength="128"
               required
-              :placeholder="
-                isRegister ? 'Минимум 8 символов' : 'Введите пароль'
-              "
+              :placeholder="isRegister ? 'минимум 8 символов' : undefined"
               @input="resetKey"
           /></label>
           <label v-if="isRegister" class="field-label"
-            >Повтори пароль<input
+            >повтори пароль<input
               v-model="confirm"
               type="password"
               autocomplete="new-password"
               required
-              placeholder="Ещё раз, для уверенности"
           /></label>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
           <p v-if="pending" class="form-pending" role="status">
-            Аккаунт уже создаётся. Подождите немного и повторите запрос той же
-            кнопкой.
+            аккаунт создаётся.
           </p>
           <button type="submit" class="form-submit" :disabled="busy">
             {{
               busy
-                ? "Подождите…"
+                ? "подождите…"
                 : pending
-                  ? "Проверить создание"
+                  ? "проверить создание"
                   : isRegister
-                    ? "Создать аккаунт"
-                    : "Войти"
+                    ? "создать аккаунт"
+                    : "войти"
             }}
-            <ArrowUpRight :size="19" />
           </button>
         </form>
         <p class="auth-switch">
-          {{ isRegister ? "Уже знакомы?" : "Впервые здесь?" }}
           <RouterLink :to="isRegister ? '/login' : '/register'">{{
-            isRegister ? "Войти" : "Познакомиться"
+            isRegister ? "войти" : "создать аккаунт"
           }}</RouterLink>
         </p>
       </div>
-      <span class="auth-aside-note"
-        >Все разговоры начинаются с первого слова.</span
-      >
     </section>
   </main>
 </template>
