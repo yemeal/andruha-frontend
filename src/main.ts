@@ -12,8 +12,7 @@ const router = createRouter({
     { path: "/", component: Landing },
     { path: "/login", component: Auth, props: { kind: "login" } },
     { path: "/register", component: Auth, props: { kind: "register" } },
-    { path: "/app", component: Messenger, props: { demo: false } },
-    { path: "/demo", component: Messenger, props: { demo: true } },
+    { path: "/app", component: Messenger },
   ],
   scrollBehavior() {
     return { top: 0 };
