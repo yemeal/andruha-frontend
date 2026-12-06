@@ -183,13 +183,14 @@ async function readThemeSettings(
       "Settings owner changed",
     );
   }
-  const etag = response.headers.get("ETag");
+  // A proxy can weaken or omit this header when compressing the response.
+  const etag = response.headers.get("ETag")?.replace(/^W\//, "");
   if (
     !isTheme(data.theme) ||
     typeof data.version !== "number" ||
     !Number.isSafeInteger(data.version) ||
     data.version <= 0 ||
-    etag !== `"${data.version}"`
+    (etag !== undefined && etag !== `"${data.version}"`)
   ) {
     throw new ApiError(
       502,
@@ -197,7 +198,11 @@ async function readThemeSettings(
       "Invalid theme settings",
     );
   }
-  return { theme: data.theme, version: data.version, etag };
+  return {
+    theme: data.theme,
+    version: data.version,
+    etag: `"${data.version}"`,
+  };
 }
 
 export async function getMyTheme(ownerId: string, signal: AbortSignal) {
