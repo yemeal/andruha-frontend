@@ -2011,16 +2011,27 @@ button.chat-summary:active .chat-avatar {
 .message-row.mine .receipt-read {
   color: #bbffe3;
 }
+.messenger,
+.messenger dialog {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.messenger :is(input, textarea) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+@media (pointer: fine) {
+  .messenger :is(.message-text, .profile-email, .profile-username) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
 @media (pointer: coarse) {
   .messenger {
     -webkit-touch-callout: none;
-    -webkit-user-select: none;
-    user-select: none;
   }
   .messenger :is(input, textarea) {
     -webkit-touch-callout: default;
-    -webkit-user-select: text;
-    user-select: text;
   }
 }
 .message-actions {
@@ -2086,19 +2097,42 @@ button.chat-summary:active .chat-avatar {
 .messenger[data-theme="dark"] dialog::backdrop {
   background: #0a0b1491;
 }
-.messenger
-  :is(.confirmation-dialog, .new-chat-dialog, .saved-search-dialog)[open],
-.messenger .modal-backdrop > .modal-card {
+.messenger :is(.confirmation-dialog, .saved-search-dialog)[open] {
   animation: chat-dialog-in var(--chat-motion-dialog) var(--chat-motion-ease)
     both;
 }
-.messenger
-  :is(
-    .confirmation-dialog,
-    .new-chat-dialog,
-    .saved-search-dialog
-  )[open]::backdrop {
+.messenger :is(.confirmation-dialog, .saved-search-dialog)[open]::backdrop {
   animation: chat-fade-in var(--chat-motion-fast) ease-out both;
+}
+.chat-modal-enter-active {
+  --chat-modal-ease: var(--chat-motion-panel-spring);
+}
+.chat-modal-leave-active {
+  /* Mirror the profile panel's spring on the way out. */
+  --chat-modal-ease: cubic-bezier(0.68, -0.095, 0.77, 0.35);
+}
+.new-chat-dialog:is(.chat-modal-enter-active, .chat-modal-leave-active),
+:is(.chat-modal-enter-active, .chat-modal-leave-active) > .modal-card {
+  transition: transform var(--chat-motion-panel) var(--chat-modal-ease);
+}
+.modal-backdrop:is(.chat-modal-enter-active, .chat-modal-leave-active) {
+  transition: background-color var(--chat-motion-panel) ease;
+}
+.new-chat-dialog:is(
+    .chat-modal-enter-active,
+    .chat-modal-leave-active
+  )::backdrop {
+  transition: opacity var(--chat-motion-panel) ease;
+}
+.modal-backdrop:is(.chat-modal-enter-from, .chat-modal-leave-to) {
+  background-color: transparent;
+}
+.new-chat-dialog:is(.chat-modal-enter-from, .chat-modal-leave-to)::backdrop {
+  opacity: 0;
+}
+.new-chat-dialog:is(.chat-modal-enter-from, .chat-modal-leave-to),
+:is(.chat-modal-enter-from, .chat-modal-leave-to) > .modal-card {
+  transform: translateY(calc(50dvh + 50%)) scale(0.97, 0.96);
 }
 @keyframes chat-dialog-in {
   from {
@@ -2326,6 +2360,7 @@ button.chat-summary:active .chat-avatar {
   display: grid;
   place-items: center;
   padding: 20px;
+  overflow: clip;
 }
 .modal-card {
   position: relative;
@@ -2519,6 +2554,8 @@ button.chat-summary:active .chat-avatar {
   .message-actions
 ) {
   --chat-glass-shadow: 0 16px 48px -12px #15152566;
+}
+.chat-glass:is(.confirmation-dialog, .saved-search-dialog, .message-actions) {
   background-color: var(--chat-glass-color, var(--chat-surface));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -3005,7 +3042,7 @@ button.chat-summary:active .chat-avatar {
     inline-size: 100%;
     border-radius: var(--chat-island-radius);
   }
-  .info-pane.chat-glass {
+  :is(.info-pane, .modal-card, .new-chat-dialog).chat-glass {
     background-color: var(--chat-glass-color, var(--chat-surface));
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -3068,6 +3105,11 @@ button.chat-summary:active .chat-avatar {
   }
   .modal-backdrop > .modal-card {
     max-height: 100%;
+    animation: chat-dialog-in var(--chat-motion-dialog) var(--chat-motion-ease)
+      both;
+  }
+  .messenger .new-chat-dialog[open]::backdrop {
+    animation: chat-fade-in var(--chat-motion-fast) ease-out both;
   }
 }
 @media (max-width: 430px) {
@@ -3168,6 +3210,7 @@ button.chat-summary:active .chat-avatar {
   }
   .messenger dialog::backdrop {
     animation: none !important;
+    transition: none !important;
   }
   html:has(.is-appearance-transition)::view-transition-new(root) {
     animation: none !important;

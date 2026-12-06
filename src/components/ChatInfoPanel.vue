@@ -422,7 +422,7 @@ function confirmGroupAction() {
               :verified="portraitProfile?.is_verified"
             />
           </h3>
-          <p v-if="portraitProfile?.username">
+          <p v-if="portraitProfile?.username" class="profile-username">
             @{{ portraitProfile.username }}
           </p>
         </div>

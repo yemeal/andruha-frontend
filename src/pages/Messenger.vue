@@ -416,6 +416,8 @@ let restoredHistory: string | null = null;
 let followHistoryEnd = true;
 const modal = ref<"profile" | "find" | "create" | "saved-search" | null>(null);
 const modalCard = ref<HTMLElement | null>(null);
+const modalLeaving = ref(false);
+const modalActive = computed(() => !!modal.value || modalLeaving.value);
 const liveOpenBusy = ref(false);
 const liveOpenError = ref("");
 const openRetryAt = ref(0);
@@ -683,8 +685,19 @@ watch(modal, async (next, previous) => {
     previousFocus = document.activeElement as HTMLElement | null;
   await nextTick();
   if (next === "profile" && modal.value === next) modalCard.value?.focus();
-  else if (!modal.value) previousFocus?.focus({ preventScroll: true });
+  else if (previous === "saved-search") restoreModalFocus();
 });
+function restoreModalFocus() {
+  if (!modalActive.value) previousFocus?.focus({ preventScroll: true });
+}
+function startModalLeave(element: Element) {
+  modalLeaving.value = true;
+  element.setAttribute("inert", "");
+}
+function finishModalLeave() {
+  modalLeaving.value = false;
+  void nextTick(restoreModalFocus);
+}
 const editName = ref("");
 const editUsername = ref("");
 const editBio = ref("");
@@ -1688,7 +1701,7 @@ function onChatListKey(event: KeyboardEvent) {
 function onEscape(event: KeyboardEvent) {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing)
     return;
-  if (modal.value === "profile") {
+  if (modal.value === "profile" || modalLeaving.value) {
     event.preventDefault();
     closeModal();
     return;
@@ -1961,7 +1974,7 @@ async function retryChats() {
     @contextmenu="preventMobileBrowserAction"
     @copy="preventMobileBrowserAction"
   >
-    <nav class="app-rail chat-glass" aria-label="разделы" :inert="!!modal">
+    <nav class="app-rail chat-glass" aria-label="разделы" :inert="modalActive">
       <RouterLink class="rail-brand" to="/" aria-label="на главную"
         ><img src="/art/fox-mark.webp" alt="" /></RouterLink
       ><span class="rail-space" /><button
@@ -1978,7 +1991,7 @@ async function retryChats() {
     </nav>
     <aside
       class="chat-sidebar chat-glass"
-      :inert="!!modal || (isMobile && !!activeId) || (isCompact && !!panel)"
+      :inert="modalActive || (isMobile && !!activeId) || (isCompact && !!panel)"
       @pointerdown="startSidebarResize"
       @pointermove="moveSidebarResize"
       @lostpointercapture="finishSidebarResize"
@@ -2136,7 +2149,7 @@ async function retryChats() {
       :class="{ 'has-saved-search-context': savedSearchContext }"
       @transitionend.self="scheduleVisibleRead"
       :style="{ '--chat-footer-height': chatFooterHeight + 'px' }"
-      :inert="!!modal || (isMobile && (!activeId || !!panel))"
+      :inert="modalActive || (isMobile && (!activeId || !!panel))"
     >
       <template v-if="activeChat"
         ><header
@@ -2710,7 +2723,7 @@ async function retryChats() {
         </button>
       </div>
     </dialog>
-    <div class="chat-info-column" :inert="!panel || !!modal">
+    <div class="chat-info-column" :inert="!panel || modalActive">
       <Transition :name="isMobile ? 'chat-info' : 'chat-info-desktop'">
         <div
           v-if="panel && activeDialog && user"
@@ -2743,106 +2756,113 @@ async function retryChats() {
       @close="closeModal"
       @select="openSavedSearchHit"
     />
-    <NewChatDialog
-      v-if="user && (modal === 'find' || modal === 'create')"
-      :mode="modal"
-      v-model:title="groupTitle"
-      v-model:members="selectedMembers"
-      :people="knownPeople"
-      :self-id="user.id"
-      :avatar-base="avatarBase"
-      :find="findProfile"
-      :auth-failure="messaging.authFailure"
-      :opening="liveOpenBusy"
-      :open-error="liveOpenError"
-      :open-retry-at="openRetryAt"
-      :operation="groupOperation"
-      @mode="modal = $event"
-      @close="closeModal"
-      @found="messaging.rememberProfile"
-      @direct="openLive"
-      @create="createGroup"
-      @retry="runCreate()"
-    />
-    <div
-      v-if="modal === 'profile'"
-      class="modal-backdrop"
-      @mousedown.self="closeModal"
+    <Transition
+      name="chat-modal"
+      :css="!isMobile"
+      @before-leave="startModalLeave"
+      @after-leave="finishModalLeave"
     >
-      <section
-        ref="modalCard"
-        class="modal-card chat-glass"
-        role="dialog"
-        aria-modal="true"
-        aria-label="мой профиль"
-        tabindex="-1"
+      <NewChatDialog
+        v-if="user && (modal === 'find' || modal === 'create')"
+        :mode="modal"
+        v-model:title="groupTitle"
+        v-model:members="selectedMembers"
+        :people="knownPeople"
+        :self-id="user.id"
+        :avatar-base="avatarBase"
+        :find="findProfile"
+        :auth-failure="messaging.authFailure"
+        :opening="liveOpenBusy"
+        :open-error="liveOpenError"
+        :open-retry-at="openRetryAt"
+        :operation="groupOperation"
+        @mode="modal = $event"
+        @close="closeModal"
+        @found="messaging.rememberProfile"
+        @direct="openLive"
+        @create="createGroup"
+        @retry="runCreate()"
+      />
+      <div
+        v-else-if="modal === 'profile'"
+        class="modal-backdrop"
+        @mousedown.self="closeModal"
       >
-        <button
-          class="modal-close"
-          aria-label="закрыть"
-          :disabled="saveBusy"
-          @click="closeModal"
+        <section
+          ref="modalCard"
+          class="modal-card chat-glass"
+          role="dialog"
+          aria-modal="true"
+          aria-label="мой профиль"
+          tabindex="-1"
         >
-          <X :size="20" />
-        </button>
-        <ChatAvatar
-          v-if="profile"
-          class="own-avatar"
-          :name="profileName(profile)"
-          :identity="profile.user_id"
-          :src="avatarUrl(profile.avatar_key, avatarBase)"
-        />
-        <h2>
-          <ProfileName
-            :name="profile?.display_name || 'мой профиль'"
-            :verified="profile?.is_verified"
-          />
-        </h2>
-        <p class="profile-email">{{ user?.email }}</p>
-        <form v-if="profile" class="profile-form" @submit.prevent="save">
-          <fieldset class="appearance-options">
-            <legend>тема оформления</legend>
-            <SegmentedControl
-              class="appearance-choices"
-              label="тема оформления"
-              :options="APPEARANCES"
-              :model-value="selectedAppearance"
-              :disabled="saveBusy"
-              @update:model-value="chooseAppearance"
-            />
-          </fieldset>
-          <label class="field-label"
-            >имя<input
-              v-model="editName"
-              :readonly="saveBusy"
-              required
-              minlength="1"
-              maxlength="64" /></label
-          ><label class="field-label"
-            >ник<input
-              v-model="editUsername"
-              :readonly="saveBusy"
-              minlength="3"
-              maxlength="32" /></label
-          ><label class="field-label"
-            >о себе<textarea
-              v-model="editBio"
-              :readonly="saveBusy"
-              maxlength="255"
-            />
-          </label>
-          <p v-if="saveError" class="form-error" role="alert">
-            {{ saveError }}
-          </p>
-          <button class="form-submit" :disabled="saveBusy">
-            {{ saveBusy ? "сохраняем…" : "сохранить" }}
+          <button
+            class="modal-close"
+            aria-label="закрыть"
+            :disabled="saveBusy"
+            @click="closeModal"
+          >
+            <X :size="20" />
           </button>
-        </form>
-        <p v-else class="form-pending">не удалось загрузить профиль.</p>
-        <button class="logout-button" :disabled="saveBusy" @click="signOut">
-          выйти из аккаунта
-        </button>
-      </section>
-    </div>
+          <ChatAvatar
+            v-if="profile"
+            class="own-avatar"
+            :name="profileName(profile)"
+            :identity="profile.user_id"
+            :src="avatarUrl(profile.avatar_key, avatarBase)"
+          />
+          <h2>
+            <ProfileName
+              :name="profile?.display_name || 'мой профиль'"
+              :verified="profile?.is_verified"
+            />
+          </h2>
+          <p class="profile-email">{{ user?.email }}</p>
+          <form v-if="profile" class="profile-form" @submit.prevent="save">
+            <fieldset class="appearance-options">
+              <legend>тема оформления</legend>
+              <SegmentedControl
+                class="appearance-choices"
+                label="тема оформления"
+                :options="APPEARANCES"
+                :model-value="selectedAppearance"
+                :disabled="saveBusy"
+                @update:model-value="chooseAppearance"
+              />
+            </fieldset>
+            <label class="field-label"
+              >имя<input
+                v-model="editName"
+                :readonly="saveBusy"
+                required
+                minlength="1"
+                maxlength="64" /></label
+            ><label class="field-label"
+              >ник<input
+                v-model="editUsername"
+                :readonly="saveBusy"
+                minlength="3"
+                maxlength="32" /></label
+            ><label class="field-label"
+              >о себе<textarea
+                v-model="editBio"
+                :readonly="saveBusy"
+                maxlength="255"
+              />
+            </label>
+            <p v-if="saveError" class="form-error" role="alert">
+              {{ saveError }}
+            </p>
+            <button class="form-submit" :disabled="saveBusy">
+              {{ saveBusy ? "сохраняем…" : "сохранить" }}
+            </button>
+          </form>
+          <p v-else class="form-pending">не удалось загрузить профиль.</p>
+          <button class="logout-button" :disabled="saveBusy" @click="signOut">
+            выйти из аккаунта
+          </button>
+        </section>
+      </div>
+    </Transition>
   </main>
 </template>
