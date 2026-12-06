@@ -31,7 +31,7 @@ defineProps<{ name: string; verified?: boolean }>();
 .verified {
   flex: none;
   color: white;
-  fill: var(--violet-dark);
+  fill: var(--violet-surface);
   stroke-width: 2;
 }
 </style>

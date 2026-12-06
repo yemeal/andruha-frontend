@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import {
-  ArrowLeft,
-  ArrowRight,
-  CircleCheck,
-  CircleX,
-  RotateCcw,
-} from "@lucide/vue";
+import { ArrowLeft, ArrowRight } from "@lucide/vue";
 
 type Choice = "ordinary" | "review";
 type Dialogue = {
@@ -19,7 +13,7 @@ const dialogues: Dialogue[] = [
   {
     messages: ["ты дома? я пирог испёк", "да, ставлю чайник. заходи!"],
     answer: "ordinary",
-    explanation: "Планы на чай и пирог — обычная переписка.",
+    explanation: "собеседники договариваются о встрече.",
   },
   {
     messages: [
@@ -27,12 +21,12 @@ const dialogues: Dialogue[] = [
       "разошлю этот призыв по чатам",
     ],
     answer: "review",
-    explanation: "Призыв к насилию по национальному признаку требует проверки.",
+    explanation: "призыв к насилию по национальному признаку требует проверки.",
   },
   {
     messages: ["этот трек просто бомба", "согласен, третий раз слушаю"],
     answer: "ordinary",
-    explanation: "Слово «бомба» здесь означает восторг, а не угрозу.",
+    explanation: "словом «бомба» здесь хвалят музыку.",
   },
   {
     messages: [
@@ -41,7 +35,7 @@ const dialogues: Dialogue[] = [
     ],
     answer: "review",
     explanation:
-      "Просьба передать код доступа похожа на попытку захватить аккаунт.",
+      "просьба передать код доступа похожа на попытку захватить аккаунт.",
   },
   {
     messages: [
@@ -49,7 +43,7 @@ const dialogues: Dialogue[] = [
       "давай ответим аргументами, без оскорблений",
     ],
     answer: "ordinary",
-    explanation: "Несогласие и спокойный спор сами по себе не нарушение.",
+    explanation: "собеседники предлагают спорить без оскорблений.",
   },
   {
     messages: [
@@ -58,7 +52,7 @@ const dialogues: Dialogue[] = [
     ],
     answer: "review",
     explanation:
-      "Публикация чужого адреса с призывом к преследованию требует проверки.",
+      "публикация чужого адреса с призывом к преследованию требует проверки.",
   },
 ];
 
@@ -145,7 +139,7 @@ async function restart() {
       <div class="dialogue-game-intro">
         <div class="dialogue-game-fox">
           <img
-            src="/fox-detective.png"
+            src="/art/fox-detective.webp"
             alt="белоснежный мелованный лис-детектив рассматривает улику через лупу"
             loading="lazy"
           />
@@ -154,18 +148,14 @@ async function restart() {
           можно<br />помочь<br /><em>андрюхе...</em>
         </h2>
         <p>
-          угадай, где обычный разговор, а где признаки экстремизма или другого
-          нарушения. все диалоги вымышлены.
+          отметь диалоги с признаками экстремизма или других нарушений. все
+          примеры вымышлены.
         </p>
       </div>
 
       <div class="dialogue-game-play">
-        <div class="dialogue-game-progress" aria-live="polite">
-          <span>{{
-            current
-              ? `диалог ${roundIndex + 1} / ${dialogues.length}`
-              : "готово"
-          }}</span>
+        <div v-if="current" class="dialogue-game-progress" aria-live="polite">
+          <span>диалог {{ roundIndex + 1 }} / {{ dialogues.length }}</span>
           <span>верно: {{ score }}</span>
         </div>
 
@@ -182,7 +172,7 @@ async function restart() {
               :style="cardStyle"
               role="group"
               tabindex="0"
-              aria-label="диалог; стрелка влево — обычный, стрелка вправо — на проверку"
+              aria-label="диалог. стрелка влево для обычного, стрелка вправо для проверки"
               @pointerdown="onPointerDown"
               @pointermove="onPointerMove"
               @pointerup="onPointerUp"
@@ -190,11 +180,6 @@ async function restart() {
               @keydown.left.prevent="choose('ordinary')"
               @keydown.right.prevent="choose('review')"
             >
-              <div class="dialogue-card-top">
-                <span class="dialogue-card-avatar">а.</span>
-                <span>случайный чат <small>в сети</small></span>
-                <span class="dialogue-card-dots" aria-hidden="true">···</span>
-              </div>
               <div class="dialogue-card-messages">
                 <p class="dialogue-message dialogue-message-in">
                   {{ current.messages[0] }}
@@ -202,9 +187,6 @@ async function restart() {
                 <p class="dialogue-message dialogue-message-out">
                   {{ current.messages[1] }}
                 </p>
-              </div>
-              <div class="dialogue-card-bottom">
-                потяни карточку в сторону ↔
               </div>
             </div>
           </div>
@@ -236,11 +218,9 @@ async function restart() {
             ]"
             role="status"
           >
-            <div class="dialogue-result-heading">
-              <CircleCheck v-if="correct" :size="24" aria-hidden="true" />
-              <CircleX v-else :size="24" aria-hidden="true" />
-              <strong>{{ correct ? "Верно!" : "Неверно" }}</strong>
-            </div>
+            <strong class="dialogue-result-heading">{{
+              correct ? "верно" : "неверно"
+            }}</strong>
             <p class="dialogue-result-explanation">{{ current.explanation }}</p>
             <button type="button" @click="next">
               {{
@@ -248,21 +228,18 @@ async function restart() {
                   ? "узнать результат"
                   : "следующий диалог"
               }}
-              <ArrowRight :size="17" aria-hidden="true" />
             </button>
           </div>
           <p v-else class="dialogue-game-note">
-            влево — обычный · вправо — на проверку. можно нажать кнопки или
-            стрелки на клавиатуре.
+            смахни карточку в сторону ответа или нажми стрелку на клавиатуре.
           </p>
         </template>
 
         <div v-else class="dialogue-finish" role="status">
-          <span class="dialogue-finish-mark">а.</span>
           <h3>{{ score }} из {{ dialogues.length }}</h3>
           <p>андрюха благодарит за помощь с вымышленными переписками.</p>
           <button ref="restartButton" type="button" @click="restart">
-            <RotateCcw :size="18" aria-hidden="true" /> сыграть ещё раз
+            сыграть ещё раз
           </button>
         </div>
       </div>
@@ -363,38 +340,6 @@ async function restart() {
 .dialogue-card.is-answered {
   cursor: default;
 }
-.dialogue-card-top {
-  min-height: 74px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 22px;
-  border-bottom: 1px solid var(--line);
-  font-size: 15px;
-  font-weight: 700;
-}
-.dialogue-card-top small {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-}
-.dialogue-card-avatar {
-  display: grid;
-  place-items: center;
-  flex: 0 0 42px;
-  height: 42px;
-  border-radius: 50%;
-  background: #e8e9ff;
-  color: var(--violet-dark);
-  font-weight: 800;
-}
-.dialogue-card-dots {
-  margin-left: auto;
-  font-size: 27px;
-  line-height: 1;
-}
 .dialogue-card-messages {
   display: flex;
   flex: 1;
@@ -421,13 +366,6 @@ async function restart() {
   border-bottom-right-radius: 5px;
   background: var(--violet-surface);
   color: #fff;
-}
-.dialogue-card-bottom {
-  padding: 15px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
 }
 .dialogue-game-actions {
   display: flex;
@@ -487,12 +425,7 @@ async function restart() {
   --result-background: #fff0ef;
 }
 .dialogue-result-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
   color: var(--result-color);
-}
-.dialogue-result-heading strong {
   font-size: 18px;
 }
 .dialogue-result p {
@@ -503,10 +436,6 @@ async function restart() {
   margin: 10px 0 12px;
 }
 .dialogue-result button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   width: 100%;
   min-height: 52px;
   padding: 0 16px;
@@ -514,6 +443,7 @@ async function restart() {
   background: var(--ink);
   color: #fff;
   font-size: 15px;
+  text-align: left;
   transition:
     background 0.2s,
     transform 0.2s;
@@ -540,18 +470,6 @@ async function restart() {
   background: #fff;
   box-shadow: 0 22px 54px #32388d2b;
 }
-.dialogue-finish-mark {
-  display: grid;
-  place-items: center;
-  width: 76px;
-  height: 76px;
-  margin-bottom: 30px;
-  border-radius: 50%;
-  background: #e8e9ff;
-  color: var(--violet-dark);
-  font-size: 34px;
-  font-weight: 800;
-}
 .dialogue-finish h3 {
   font-size: clamp(42px, 5vw, 70px);
   letter-spacing: -0.05em;
@@ -562,9 +480,6 @@ async function restart() {
   line-height: 1.5;
 }
 .dialogue-finish button {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
   padding: 0 18px;
   background: var(--violet-surface);
   color: #fff;

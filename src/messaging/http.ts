@@ -3,6 +3,8 @@ import { ApiError, authenticated, type PublicProfile } from "../api";
 const prefix = "/api/v1/dialogues";
 const view = "groups-v1";
 const messageView = "tombstones-v1";
+const receiptView = "watermarks-v1";
+const READERS_PAGE_SIZE = 20;
 const HISTORY_PAGE_SIZE = 100;
 export const MAX_MESSAGE_LENGTH = 4096;
 export const MAX_GROUP_TITLE_LENGTH = 128;
@@ -22,6 +24,7 @@ export type Message = {
   sentAt: string;
   editedAt: string | null;
   isEdited: boolean;
+  deliveryStatus?: "SENT" | "DELIVERED" | "READ";
 };
 
 type MessageTombstone = Pick<
@@ -58,6 +61,7 @@ export type Group = Pick<
 
 type Page<T> = { items: T[]; nextCursor: string | null };
 export type ReceiptKind = "DELIVERED" | "READ";
+export type MessageReader = { readerId: string; statusVersion: number };
 export type ReceiptCheckpoint = { messageId: string; position: number };
 export type ReceiptWatermark = {
   dialogId: string;
@@ -73,6 +77,8 @@ export type SyncEntry = {
   dialogId: string;
   message: MessageSnapshot | null;
   receipt?: ReceiptWatermark | null;
+  sendRejection?: { clientMessageId: string; code: string } | null;
+  sendConfirmation?: { clientMessageId: string };
 };
 type SyncPage = { items: SyncEntry[]; cursor: string; hasMore: boolean };
 
@@ -98,10 +104,13 @@ function messagePath(id: string, messageId: string) {
   return `${prefix}/${id}/messages/${messageId}`;
 }
 
-function query(cursor: string | null, includeView = false, receipts = false) {
+function query(cursor: string | null, includeView = false, forSync = false) {
   const params = new URLSearchParams({ messageView });
   if (includeView) params.set("view", view);
-  if (receipts) params.set("receiptView", "watermarks-v1");
+  if (forSync) {
+    params.set("receiptView", receiptView);
+    params.set("sendView", "confirmations-v1");
+  }
   if (cursor) params.set("cursor", cursor);
   return params.size ? "?" + params.toString() : "";
 }
@@ -127,6 +136,7 @@ export function messagingHttp(signal: AbortSignal) {
       const params = new URLSearchParams({
         limit: String(HISTORY_PAGE_SIZE),
         messageView,
+        receiptView,
       });
       if (cursor) params.set("cursor", cursor);
       return json<Page<MessageSnapshot>>(
@@ -158,11 +168,18 @@ export function messagingHttp(signal: AbortSignal) {
       ),
     readMessage: (id: string, messageId: string) =>
       json<MessageSnapshot>(messagePath(id, messageId) + query(null)),
-    receipt: (id: string, kind: ReceiptKind, throughMessageId: string) =>
+    advanceReceipt: (id: string, kind: ReceiptKind, throughMessageId: string) =>
       json<{ watermark: ReceiptWatermark }>(prefix + "/" + id + "/receipts", {
         method: "POST",
         body: JSON.stringify({ kind, throughMessageId }),
       }),
+    readers: (id: string, messageId: string, cursor: string | null) => {
+      const params = new URLSearchParams({ limit: String(READERS_PAGE_SIZE) });
+      if (cursor) params.set("cursor", cursor);
+      return json<Page<MessageReader>>(
+        messagePath(id, messageId) + "/readers?" + params.toString(),
+      );
+    },
     changeMessage(action: MessageAction, key: string) {
       const path = messagePath(action.dialogId, action.messageId);
       const headers = { "Idempotency-Key": key };

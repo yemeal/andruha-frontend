@@ -11,11 +11,8 @@ import {
 import {
   ArrowLeft,
   ChevronRight,
-  LogOut,
-  MessageCircle,
   Pencil,
   UserMinus,
-  UserRoundPlus,
   KeyRound,
   X,
 } from "@lucide/vue";
@@ -27,7 +24,12 @@ import {
   type GroupAction,
 } from "../messaging/http";
 import type { createMessagingSession } from "../messaging/session";
-import { avatarUrl, memberCount, profileName } from "../messaging/presentation";
+import {
+  avatarTone,
+  avatarUrl,
+  memberCount,
+  profileName,
+} from "../messaging/presentation";
 import ChatAvatar from "./ChatAvatar.vue";
 import ProfileName from "./ProfileName.vue";
 import ProfileLookup from "./ProfileLookup.vue";
@@ -69,6 +71,11 @@ const locked = computed(
 const currentPerson = ref(props.personId);
 const page = ref<Page>(currentPerson.value ? "person" : "group");
 const selectedProfile = ref<PublicProfile>();
+const portraitProfile = computed(
+  () =>
+    selectedProfile.value ??
+    (currentPerson.value ? person(currentPerson.value) : undefined),
+);
 const reading = ref(false);
 const readError = ref("");
 const readAttempt = ref(0);
@@ -270,7 +277,12 @@ function confirmGroupAction() {
 }
 </script>
 <template>
-  <aside ref="pane" class="info-pane" tabindex="-1" :aria-label="heading">
+  <aside
+    ref="pane"
+    class="info-pane chat-glass"
+    tabindex="-1"
+    :aria-label="heading"
+  >
     <header class="info-toolbar">
       <button
         class="info-icon"
@@ -309,7 +321,7 @@ function confirmGroupAction() {
     </div>
     <div :key="page" ref="body" class="info-scroll">
       <template v-if="page === 'group'">
-        <div class="group-portrait">
+        <div :class="['group-portrait', 'tone-' + avatarTone(dialog.dialogId)]">
           <div class="group-cover" aria-hidden="true">
             <img src="/group-cover-fox.webp" alt="" />
           </div>
@@ -334,7 +346,7 @@ function confirmGroupAction() {
               :disabled="locked"
               @click="show('invite')"
             >
-              <UserRoundPlus :size="17" />добавить
+              добавить
             </button>
           </div>
           <p v-if="listLoading" class="messaging-notice" role="status">
@@ -393,33 +405,25 @@ function confirmGroupAction() {
             :disabled="locked"
             @click="askConfirmation({ type: 'leave' })"
           >
-            <LogOut :size="18" />выйти из группы
+            выйти из группы
           </button>
         </div>
       </template>
       <template v-else-if="page === 'person' && currentPerson">
         <div class="person-portrait">
           <ChatAvatar
-            :name="
-              selectedProfile
-                ? profileName(selectedProfile)
-                : label(currentPerson)
-            "
+            :name="profileName(portraitProfile, currentPerson)"
             :identity="currentPerson"
-            :src="avatarUrl(selectedProfile?.avatar_key, avatarBase)"
+            :src="avatarUrl(portraitProfile?.avatar_key, avatarBase)"
           />
           <h3>
             <ProfileName
-              :name="
-                selectedProfile
-                  ? profileName(selectedProfile)
-                  : label(currentPerson)
-              "
-              :verified="selectedProfile?.is_verified"
+              :name="profileName(portraitProfile, currentPerson)"
+              :verified="portraitProfile?.is_verified"
             />
           </h3>
-          <p v-if="selectedProfile?.username">
-            @{{ selectedProfile.username }}
+          <p v-if="portraitProfile?.username">
+            @{{ portraitProfile.username }}
           </p>
         </div>
         <div class="profile-details">
@@ -442,7 +446,7 @@ function confirmGroupAction() {
             :disabled="opening"
             @click="openChat(currentPerson)"
           >
-            <MessageCircle :size="18" />написать сообщение
+            написать сообщение
           </button>
           <p v-if="openError" class="form-error" role="alert">
             {{ openError }}
@@ -514,10 +518,7 @@ function confirmGroupAction() {
             @click="show('transfer')"
             data-open="transfer"
           >
-            <KeyRound :size="18" />передать владение<ChevronRight
-              :size="16"
-              class="row-arrow"
-            />
+            передать владение<ChevronRight :size="16" class="row-arrow" />
           </button>
         </div>
         <p v-if="owner === selfId" class="owner-note">
@@ -531,7 +532,7 @@ function confirmGroupAction() {
     </div>
     <dialog
       ref="confirmationDialog"
-      class="modal-card confirmation-dialog"
+      class="modal-card confirmation-dialog chat-glass"
       :aria-labelledby="confirmationId + '-title'"
       :aria-describedby="confirmationId + '-description'"
       @cancel.prevent="closeConfirmation"
@@ -591,10 +592,8 @@ function confirmGroupAction() {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: white;
   border: 1px solid var(--line);
   border-radius: var(--chat-island-radius);
-  box-shadow: var(--chat-island-shadow);
   overflow: hidden;
   outline: none;
 }
@@ -620,10 +619,10 @@ function confirmGroupAction() {
   border: 0;
   border-radius: 12px;
   background: transparent;
-  color: #616479;
+  color: var(--muted);
 }
 .info-icon:hover {
-  background: #f2f2fb;
+  background: var(--chat-hover);
   color: var(--violet-dark);
 }
 .info-scroll {
@@ -639,7 +638,11 @@ function confirmGroupAction() {
 }
 .group-cover {
   height: clamp(110px, 10vw, 154px);
-  background: #564fa2;
+  background: linear-gradient(
+    125deg,
+    hsl(var(--group-hue) 36% 31%),
+    hsl(var(--group-hue) 41% 48%)
+  );
   position: relative;
   overflow: hidden;
   border-radius: 16px;
@@ -651,22 +654,22 @@ function confirmGroupAction() {
   width: 220px;
   height: 220px;
   border-radius: 50%;
-  border: 1px solid #8882c0;
+  border: 1px solid #ffffff36;
   left: -120px;
   top: -164px;
   box-shadow:
-    0 0 0 18px #564fa2,
-    0 0 0 19px #7972b4,
-    0 0 0 39px #564fa2,
-    0 0 0 40px #726cb1,
-    0 0 0 63px #564fa2,
-    0 0 0 64px #6862aa;
+    0 0 0 18px #ffffff0a,
+    0 0 0 19px #ffffff29,
+    0 0 0 40px #ffffff0a,
+    0 0 0 41px #ffffff22,
+    0 0 0 63px #ffffff08,
+    0 0 0 64px #ffffff1a;
 }
 .group-cover::after {
   content: "";
   position: absolute;
   inset: 62% -15% -62% -15%;
-  background: #807bc3;
+  background: hsl(var(--group-hue) 42% 60%);
   border-radius: 50% 65% 0 0;
   transform: rotate(-6deg);
   z-index: -1;
@@ -678,12 +681,19 @@ function confirmGroupAction() {
   right: 8%;
   bottom: -18%;
   object-fit: contain;
+  transform-origin: 80% 100%;
+  animation: cover-fox-in 340ms var(--chat-motion-ease) both;
+}
+@keyframes cover-fox-in {
+  from {
+    transform: translate(8px, 6px) scale(0.96);
+  }
 }
 .group-portrait .group-monogram {
   --avatar-size: 64px;
   margin: -30px 0 8px 8px;
   position: relative;
-  border: 4px solid white;
+  border: 4px solid var(--chat-surface);
   box-sizing: content-box;
 }
 .group-portrait h3,
@@ -703,7 +713,7 @@ function confirmGroupAction() {
 .person-portrait > p {
   margin-top: 6px;
   font-size: 13px;
-  color: #686b7b;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .roster {
@@ -725,7 +735,6 @@ function confirmGroupAction() {
 .invite-button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   border: 0;
   min-height: 44px;
   background: transparent;
@@ -759,7 +768,7 @@ function confirmGroupAction() {
 }
 .person-row:hover,
 .info-action:hover {
-  background: #f6f6fb;
+  background: var(--chat-hover);
 }
 .member-copy {
   min-width: 0;
@@ -777,7 +786,7 @@ function confirmGroupAction() {
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 12px;
-  color: #676b7c;
+  color: var(--muted);
 }
 .role-label {
   color: var(--violet-dark);
@@ -785,12 +794,12 @@ function confirmGroupAction() {
 }
 .row-arrow {
   flex: none;
-  color: #9293a4;
+  color: var(--muted);
 }
 .person-portrait {
   text-align: center;
   padding: 32px 24px 24px;
-  background: #f5f4fb;
+  background: var(--chat-soft);
 }
 .person-portrait .chat-avatar {
   --avatar-size: 88px;
@@ -810,7 +819,7 @@ function confirmGroupAction() {
 }
 .person-bio h4 {
   font-size: 12px;
-  color: #666a7d;
+  color: var(--muted);
   font-weight: 500;
   margin: 0 0 6px;
 }
@@ -828,7 +837,6 @@ function confirmGroupAction() {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
   width: 100%;
   border-radius: 12px;
   padding: 12px;
@@ -837,10 +845,11 @@ function confirmGroupAction() {
   font-size: 14px;
   font-weight: 600;
   color: white;
-  background: var(--violet-surface);
+  background: var(--chat-accent-glass);
+  box-shadow: var(--chat-glass-edge);
 }
 .info-primary:hover:not(:disabled) {
-  background: var(--violet-dark);
+  background: var(--chat-primary-hover);
 }
 .info-pane button:disabled {
   opacity: 0.55;
@@ -865,12 +874,12 @@ function confirmGroupAction() {
   margin-left: auto;
 }
 .danger {
-  color: #a53649;
+  color: var(--chat-danger);
 }
 .owner-note {
   font-size: 13px;
   line-height: 1.5;
-  color: #666a7d;
+  color: var(--muted);
   margin: 0 24px 16px;
 }
 .panel-feedback {

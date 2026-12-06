@@ -2,7 +2,7 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { RouterLink } from "vue-router";
 import Lenis from "lenis";
-import { ArrowDown, ArrowUpRight, Menu } from "@lucide/vue";
+import { ArrowDown, Menu } from "@lucide/vue";
 import { getCurrentUser } from "../api";
 import DialogueSwipeGame from "../components/DialogueSwipeGame.vue";
 import MemeSpoiler from "../components/MemeSpoiler.vue";
@@ -542,11 +542,11 @@ onUnmounted(() => {
         <RouterLink
           class="brand brand-light"
           to="/"
-          aria-label="андрюха — на главную"
+          aria-label="андрюха, главная страница"
           >андрюха<span class="brand-dot">.</span></RouterLink
         >
         <nav :class="['site-links', { open: menuOpen }]" aria-label="навигация">
-          <a href="#feeling" @click="menuOpen = false">что тут</a>
+          <a href="#feeling" @click="menuOpen = false">мемы</a>
           <a href="#dialogue-game" @click="menuOpen = false"
             >разобрать диалоги</a
           >
@@ -584,25 +584,29 @@ onUnmounted(() => {
               v-if="isAuthenticated !== null"
               class="primary-cta"
               :to="isAuthenticated ? '/app' : '/register'"
-              >{{ isAuthenticated ? "перейти к чатам" : "начать общаться" }}
-              <ArrowUpRight :size="21"
-            /></RouterLink>
+              >{{
+                isAuthenticated ? "перейти к чатам" : "зарегистрироваться"
+              }}</RouterLink
+            >
           </div>
         </div>
         <div class="hero-art">
           <div class="orbit orbit-one" />
           <div class="orbit orbit-two" />
           <img
-            src="/fox-hero.png"
+            src="/art/fox-hero.webp"
+            srcset="/art/fox-hero-720.webp 720w, /art/fox-hero.webp 1254w"
+            sizes="(max-width: 430px) 490px, (max-width: 780px) 550px, (max-width: 1150px) 68vw, min(57vw, 930px)"
+            width="1254"
+            height="1254"
+            fetchpriority="high"
             alt="белоснежный мелованный лис сидит с хвостом позади туловища"
             class="hero-fox"
           />
-          <div class="fox-note">
-            я не подслушиваю. ну... почти) <span>↗</span>
-          </div>
+          <div class="fox-note">я не подслушиваю. ну... почти)</div>
         </div>
         <a class="scroll-cue" href="#feeling"
-          >листай вниз <ArrowDown :size="17"
+          >к мемам <ArrowDown :size="17" aria-hidden="true"
         /></a>
       </div>
     </section>
@@ -626,21 +630,21 @@ onUnmounted(() => {
         </div>
         <div class="meme-position meme-position--yurt">
           <MemeSpoiler
-            src="/meme-yurt.png"
+            src="/art/meme-yurt.webp"
             label="мем с юртой"
             alt="Мем: «Погоди, мне надо обдумать это в своей пиздатой адидас Y-3 юрте»."
           />
         </div>
         <div class="meme-position meme-position--reaction">
           <MemeSpoiler
-            src="/meme-reaction.png"
+            src="/art/meme-reaction.webp"
             label="мем с невозмутимым взглядом"
             alt="Мем: женщина в шляпе смотрит с невозмутимым выражением лица."
           />
         </div>
         <div class="meme-position meme-position--think">
           <MemeSpoiler
-            src="/meme-think.png"
+            src="/art/meme-think.webp"
             label="мем «думайте»"
             alt="Мем: памятник перед зданием с подписью «думайте»."
           />
@@ -687,7 +691,7 @@ onUnmounted(() => {
           :aria-label="
             snack.kind === 'beetle'
               ? 'хлопнуть жука'
-              : `перетащить ${snack.name} к лису`
+              : `дать ${snack.name} лису`
           "
           :disabled="snack.hidden || snack.stealing"
           @mouseenter="activeSpeaker = snack.id"
@@ -709,28 +713,32 @@ onUnmounted(() => {
             <template v-if="snack.kind === 'beetle'">
               <img
                 class="beetle-frame beetle-frame-one"
-                src="/snack-beetle-1.png"
+                src="/art/snack-beetle-1.webp"
                 alt=""
                 draggable="false"
+                loading="lazy"
               />
               <img
                 class="beetle-frame beetle-frame-two"
-                src="/snack-beetle-2.png"
+                src="/art/snack-beetle-2.webp"
                 alt=""
                 draggable="false"
+                loading="lazy"
               />
               <img
                 class="beetle-frame beetle-frame-three"
-                src="/snack-beetle-3.png"
+                src="/art/snack-beetle-3.webp"
                 alt=""
                 draggable="false"
+                loading="lazy"
               />
             </template>
             <img
               v-else
-              :src="`/snack-${snack.kind}.png`"
+              :src="`/art/snack-${snack.kind}.webp`"
               alt=""
               draggable="false"
+              loading="lazy"
             />
           </span>
         </button>
@@ -748,14 +756,16 @@ onUnmounted(() => {
         >
           <img
             class="fox-sprite-idle"
-            src="/fox-front.png"
+            src="/art/fox-front.webp"
             alt="белоснежный лис ждёт угощения"
+            loading="lazy"
           />
           <img
             class="fox-sprite-open"
-            src="/fox-front-open.png"
+            src="/art/fox-front-open.webp"
             alt=""
             aria-hidden="true"
+            loading="lazy"
           />
         </div>
         <div v-if="feedback" class="game-feedback" role="status">
@@ -763,30 +773,35 @@ onUnmounted(() => {
         </div>
       </div>
     </section>
-    <section class="closing-section grain">
+    <section class="closing-section grain" aria-labelledby="closing-title">
       <div class="closing-inner">
         <div class="closing-copy">
-          <h2>всё, пора<br />писать.</h2>
+          <h2 id="closing-title">всё, пора<br />писать.</h2>
           <RouterLink
             v-if="isAuthenticated !== null"
             class="closing-button"
             :to="isAuthenticated ? '/app' : '/register'"
-            >{{ isAuthenticated ? "перейти к чатам" : "войти в чат" }}
-            <ArrowUpRight :size="21"
-          /></RouterLink>
+            >{{
+              isAuthenticated ? "перейти к чатам" : "зарегистрироваться"
+            }}</RouterLink
+          >
         </div>
         <img
           class="closing-fox"
-          src="/fox-sleeping.png"
+          src="/art/fox-sleeping.webp"
+          width="840"
+          height="840"
           alt="андрюха свернулся клубком и отдыхает"
+          loading="lazy"
         />
       </div>
     </section>
     <footer class="landing-footer">
       <RouterLink class="brand" to="/"
         >андрюха<span class="brand-dot">.</span></RouterLink
-      ><span>тут можно без повода.</span
-      ><span>© {{ new Date().getFullYear() }} андрюха</span>
+      >
+      <span class="footer-note">тут можно без повода.</span>
+      <span>© {{ new Date().getFullYear() }} андрюха</span>
     </footer>
   </main>
 </template>

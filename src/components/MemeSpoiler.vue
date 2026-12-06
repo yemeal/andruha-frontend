@@ -161,12 +161,19 @@ onUnmounted(() => {
     :aria-label="revealed ? alt : `Открыть ${label} под спойлером`"
     @click="reveal"
   >
-    <img :src="src" class="meme-backdrop" alt="" aria-hidden="true" />
+    <img
+      :src="src"
+      class="meme-backdrop"
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+    />
     <img
       :src="src"
       class="meme-image"
       :alt="revealed ? alt : ''"
       :aria-hidden="!revealed"
+      loading="lazy"
     />
     <canvas ref="dust" class="meme-dust" aria-hidden="true" />
   </button>

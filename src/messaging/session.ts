@@ -20,11 +20,14 @@ import {
   type SendRequest,
   type SyncEntry,
 } from "./http";
+import { createRealtime } from "./realtime";
 
 const SYNC_INTERVAL = 5000;
 const MAX_SYNC_INTERVAL = 60000;
 const LIST_REFRESH_INTERVAL = 30000;
 const RECEIPT_BATCH_DELAY = 150;
+const SEND_RESULT_TIMEOUT = 25000;
+const RECEIPT_PRECEDENCE = { SENT: 0, DELIVERED: 1, READ: 2 };
 
 type PendingReceipts = Partial<Record<ReceiptKind, Message>> & {
   retryAt: number;
@@ -32,11 +35,18 @@ type PendingReceipts = Partial<Record<ReceiptKind, Message>> & {
 
 type Problem = { text: string; retryAt: number };
 type Attempt = { status: "sending" | "retry" | "failed"; problem?: Problem };
-export type PendingMessage = Attempt & { request: SendRequest };
+export type PendingMessage = Omit<Attempt, "status"> & {
+  status: Attempt["status"] | "queued";
+  request: SendRequest;
+  createdAt: string;
+  transport?: "http" | "ws";
+};
 export type ReceiptStatus = "sent" | "delivered" | "read";
 export type GroupOperation = Attempt & { action: GroupAction; key: string };
 type Feed = {
   messages: Map<string, Message>;
+  historyStatuses: Map<string, NonNullable<Message["deliveryStatus"]>>;
+  refreshStatuses: boolean;
   pending: Map<string, PendingMessage>;
   loaded: boolean;
   busy: boolean;
@@ -84,12 +94,17 @@ export function createMessagingSession(sessionExpired: () => void) {
   const feeds = reactive(new Map<string, Feed>());
   const receipts = reactive(new Map<string, Map<string, ReceiptWatermark>>());
   const pendingReceipts = new Map<string, PendingReceipts>();
+  const submittedReceipts = new Map<string, Record<ReceiptKind, number>>();
+  const settlingSends = new Set<string>();
+  const sendTimers = new Map<string, number>();
   const deleted = new Map<
     string,
     Map<string, Extract<MessageSnapshot, { isDeleted: true }>>
   >();
   const profiles = reactive(new Map<string, PublicProfile>());
   const drafts = reactive(new Map<string, string>());
+  const newByDialog = reactive(new Map<string, Map<string, number>>());
+  const visibleThrough = new Map<string, number>();
   const groupOperations = reactive(new Map<string, GroupOperation>());
   const listLoading = ref(false);
   const listProblem = ref<Problem | null>(null);
@@ -115,21 +130,100 @@ export function createMessagingSession(sessionExpired: () => void) {
   let ownerId = "";
   let accessRevision = 0;
   let listTask: Promise<void> | null = null;
-  let lastListRead = 0;
   const lastProfileAttempt = new Map<string, number>();
   let cursor: string | null = null;
   let needsList = false;
   let recovery: "replay" | "snapshot" | null = null;
-  let syncRunning = false;
+  let syncTask: Promise<boolean> | null = null;
+  let syncRequested = false;
+  let socketLost = false;
   let syncTimer: number | undefined;
   let receiptTimer: number | undefined;
   let receiptDue = 0;
   let sendingReceipts = false;
   let syncInterval = SYNC_INTERVAL;
   let selection = 0;
+  const realtime = createRealtime({
+    ready() {
+      void sync();
+      scheduleReceipts();
+    },
+    disconnected() {
+      if (!navigator.onLine && !syncProblem.value)
+        syncProblem.value = { text: "нет подключения к сети.", retryAt: 0 };
+      socketLost = true;
+      void sync();
+    },
+    notice(frame) {
+      if (frame.type === "sync.required.v1") {
+        if (frame.eventId && events.has(frame.eventId)) return;
+        void sync();
+        return;
+      }
+      const clientId = frame.payload?.clientMessageId;
+      if (!clientId) return;
+      for (const [id, feed] of feeds) {
+        const entry = feed.pending.get(clientId);
+        if (!entry) continue;
+        if (frame.type === "message.persisted.v1" && frame.payload?.messageId) {
+          void settleSend(id, entry, frame.payload.messageId);
+        } else if (frame.type === "message.rejected.v1") {
+          applySendRejection(
+            id,
+            clientId,
+            frame.payload?.code,
+            frame.payload?.retryable,
+          );
+        }
+        return;
+      }
+      if (
+        frame.type === "message.persisted.v1" &&
+        (!frame.eventId || !events.has(frame.eventId))
+      )
+        void sync();
+    },
+    authFailure,
+  });
 
   function live() {
     return !!ownerId && !controller.signal.aborted;
+  }
+
+  function draftPrefix() {
+    return `andruha:draft:${ownerId}:`;
+  }
+
+  function loadDrafts() {
+    try {
+      const prefix = draftPrefix();
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (!key?.startsWith(prefix)) continue;
+        const text = localStorage.getItem(key);
+        if (text) drafts.set(key.slice(prefix.length), text);
+      }
+    } catch {
+      // The in-memory draft is still available when storage is blocked.
+    }
+  }
+
+  function setDraft(id: string, text: string) {
+    if (text) drafts.set(id, text);
+    else drafts.delete(id);
+    try {
+      const key = draftPrefix() + id;
+      if (text) localStorage.setItem(key, text);
+      else localStorage.removeItem(key);
+    } catch {
+      // Storage is optional and must not interrupt typing or sending.
+    }
+  }
+
+  function clearDrafts() {
+    if (!ownerId) return;
+    loadDrafts();
+    for (const id of drafts.keys()) setDraft(id, "");
   }
 
   function authFailure(cause: unknown) {
@@ -152,29 +246,36 @@ export function createMessagingSession(sessionExpired: () => void) {
 
   function receiptStatus(message: Message): ReceiptStatus {
     const dialog = cards.get(message.dialogId);
-    const peer =
-      dialog?.kind === "DIRECT" &&
-      dialog.participantIds.find((id) => id !== ownerId);
-    const receipt = peer
-      ? receipts.get(message.dialogId)?.get(peer)
-      : undefined;
-    if ((receipt?.readThrough?.position ?? 0) >= message.position)
-      return "read";
-    if ((receipt?.deliveredThrough?.position ?? 0) >= message.position)
-      return "delivered";
-    return "sent";
+    const history = feeds
+      .get(message.dialogId)
+      ?.historyStatuses.get(message.messageId);
+    if (history === "READ") return "read";
+    const watermarks = receipts.get(message.dialogId);
+    let status: ReceiptStatus = history === "DELIVERED" ? "delivered" : "sent";
+    if (!watermarks || dialog?.kind === "SAVED") return status;
+    for (const id of dialog?.participantIds ?? []) {
+      if (id === ownerId) continue;
+      const receipt = watermarks.get(id);
+      if ((receipt?.readThrough?.position ?? 0) >= message.position)
+        return "read";
+      if ((receipt?.deliveredThrough?.position ?? 0) >= message.position)
+        status = "delivered";
+    }
+    return status;
   }
 
   function receiptPosition(id: string, kind: ReceiptKind) {
     const receipt = receipts.get(id)?.get(ownerId);
-    return (
+    return Math.max(
+      submittedReceipts.get(id)?.[kind] ?? 0,
       (kind === "READ" ? receipt?.readThrough : receipt?.deliveredThrough)
-        ?.position ?? 0
+        ?.position ?? 0,
     );
   }
 
   function scheduleReceipts(delay = RECEIPT_BATCH_DELAY) {
     if (
+      !live() ||
       sendingReceipts ||
       !pendingReceipts.size ||
       document.hidden ||
@@ -193,12 +294,19 @@ export function createMessagingSession(sessionExpired: () => void) {
 
   function queueReceipt(message: Message, kind: ReceiptKind) {
     const id = message.dialogId;
+    const dialog = cards.get(id);
     if (
       !live() ||
       message.senderId === ownerId ||
-      cards.get(id)?.kind !== "DIRECT" ||
+      !dialog ||
+      dialog.kind === "SAVED" ||
       revoked.has(id) ||
       deleted.get(id)?.has(message.messageId)
+    )
+      return;
+    if (
+      message.deliveryStatus === "READ" ||
+      (kind === "DELIVERED" && message.deliveryStatus === "DELIVERED")
     )
       return;
     if (message.position <= receiptPosition(id, kind)) return;
@@ -207,6 +315,17 @@ export function createMessagingSession(sessionExpired: () => void) {
     pending[kind] = message;
     pendingReceipts.set(id, pending);
     scheduleReceipts();
+  }
+
+  function clearNewThrough(id: string, position: number) {
+    if (position <= (visibleThrough.get(id) ?? 0)) return;
+    visibleThrough.set(id, position);
+    const incoming = newByDialog.get(id);
+    if (!incoming) return;
+    for (const [messageId, messagePosition] of incoming) {
+      if (messagePosition <= position) incoming.delete(messageId);
+    }
+    if (!incoming.size) newByDialog.delete(id);
   }
 
   async function flushReceipts() {
@@ -221,9 +340,29 @@ export function createMessagingSession(sessionExpired: () => void) {
         const message = pending[kind];
         if (!message) continue;
         try {
-          const { watermark } = await http.receipt(id, kind, message.messageId);
+          let watermark: ReceiptWatermark | undefined;
+          if (realtime.canSendReceipts) {
+            await realtime.command("receipt.advance.v1", {
+              dialogId: id,
+              kind,
+              throughMessageId: message.messageId,
+            });
+          } else {
+            ({ watermark } = await http.advanceReceipt(
+              id,
+              kind,
+              message.messageId,
+            ));
+          }
           if (!live() || pendingReceipts.get(id) !== pending) continue;
-          mergeReceipt(watermark);
+          if (watermark) mergeReceipt(watermark);
+          const submitted = submittedReceipts.get(id) ?? {
+            DELIVERED: 0,
+            READ: 0,
+          };
+          submitted[kind] = Math.max(submitted[kind], message.position);
+          submitted.DELIVERED = Math.max(submitted.DELIVERED, submitted.READ);
+          submittedReceipts.set(id, submitted);
           for (const checkpoint of ["READ", "DELIVERED"] as const) {
             if (
               (pending[checkpoint]?.position ?? Infinity) <=
@@ -332,6 +471,15 @@ export function createMessagingSession(sessionExpired: () => void) {
     const { dialogId, lastMessage } = dialog;
     if (lastMessage?.isDeleted) mergeMessage(lastMessage);
     const previous = cards.get(dialogId);
+    const feed = feeds.get(dialogId);
+    if (
+      feed &&
+      previous &&
+      previous.participantIds.some((id) => !dialog.participantIds.includes(id))
+    ) {
+      feed.historyStatuses.clear();
+      feed.refreshStatuses = true;
+    }
     const visible =
       lastMessage &&
       !lastMessage.isDeleted &&
@@ -374,9 +522,13 @@ export function createMessagingSession(sessionExpired: () => void) {
       if (known && known.version >= message.version) return;
       tombstones.set(messageId, message);
       deleted.set(dialogId, tombstones);
+      const incoming = newByDialog.get(dialogId);
+      incoming?.delete(messageId);
+      if (incoming && !incoming.size) newByDialog.delete(dialogId);
       if (previous?.senderId === ownerId)
         feed?.pending.delete(previous.clientMessageId);
       feed?.messages.delete(messageId);
+      feed?.historyStatuses.delete(messageId);
       if (dialog) {
         let last = preview ?? null;
         if (preview?.messageId === messageId) {
@@ -394,8 +546,13 @@ export function createMessagingSession(sessionExpired: () => void) {
       return;
     }
     const { senderId, clientMessageId } = message;
-    if (senderId === ownerId) feed?.pending.delete(clientMessageId);
+    if (senderId === ownerId) {
+      clearSendTimer(clientMessageId);
+      feed?.pending.delete(clientMessageId);
+    }
     if (deleted.get(dialogId)?.has(messageId)) return;
+    if (senderId !== ownerId && message.deliveryStatus === "READ")
+      clearNewThrough(dialogId, message.position);
     if (feed) {
       if (!previous || message.version > previous.version)
         feed.messages.set(messageId, message);
@@ -411,11 +568,16 @@ export function createMessagingSession(sessionExpired: () => void) {
     cards.delete(id);
     order.value = order.value.filter((dialogId) => dialogId !== id);
     groups.delete(id);
+    for (const clientId of feeds.get(id)?.pending.keys() ?? [])
+      clearSendTimer(clientId);
     feeds.delete(id);
     receipts.delete(id);
     pendingReceipts.delete(id);
+    submittedReceipts.delete(id);
+    newByDialog.delete(id);
+    visibleThrough.delete(id);
     deleted.delete(id);
-    drafts.delete(id);
+    setDraft(id, "");
     groupOperations.delete(id);
     if (activeId.value === id) {
       select(null);
@@ -448,13 +610,13 @@ export function createMessagingSession(sessionExpired: () => void) {
       // A membership change can invalidate any page in this snapshot.
       if (startedAt !== accessRevision) continue;
       for (const id of cards.keys()) if (!snapshot.has(id)) revoke(id);
+      for (const id of drafts.keys()) if (!snapshot.has(id)) setDraft(id, "");
       const dialogs = [...snapshot.values()];
       for (const dialog of dialogs) {
         revoked.delete(dialog.dialogId);
         mergeCard(dialog);
       }
       order.value = [...snapshot.keys()];
-      lastListRead = Date.now();
       void loadProfiles(dialogs.flatMap((dialog) => dialog.participantIds));
       if (!dialogs.some((dialog) => dialog.kind === "SAVED")) {
         const { dialog } = await http.saved();
@@ -468,8 +630,10 @@ export function createMessagingSession(sessionExpired: () => void) {
     if (listTask) return listTask;
     if (!live() || !canRetry(listProblem.value)) return Promise.resolve();
     listLoading.value = true;
-    listProblem.value = null;
     listTask = readDialogList()
+      .then(() => {
+        if (live()) listProblem.value = null;
+      })
       .catch((cause) => {
         if (!authFailure(cause)) listProblem.value = problem(cause);
       })
@@ -502,6 +666,8 @@ export function createMessagingSession(sessionExpired: () => void) {
     if (!feeds.has(id))
       feeds.set(id, {
         messages: new Map(),
+        historyStatuses: new Map(),
+        refreshStatuses: false,
         pending: new Map(),
         loaded: false,
         busy: false,
@@ -509,7 +675,12 @@ export function createMessagingSession(sessionExpired: () => void) {
         retryCursor: null,
       });
     const feed = feeds.get(id)!;
-    if (!feed.loaded || feed.retryCursor || feed.problem)
+    if (
+      !feed.loaded ||
+      feed.refreshStatuses ||
+      feed.retryCursor ||
+      feed.problem
+    )
       void readHistory(feed.retryCursor);
     else if (cards.get(id)?.kind === "GROUP") void refreshGroupDetails(id);
   }
@@ -577,7 +748,27 @@ export function createMessagingSession(sessionExpired: () => void) {
           mergeCard(detail);
           void loadProfiles(detail.participantIds);
         }
-        for (const message of page.items) mergeMessage(message);
+        if (!next) feed.refreshStatuses = false;
+        for (const message of page.items) {
+          if (
+            !message.isDeleted &&
+            message.deliveryStatus &&
+            message.senderId === ownerId &&
+            !deleted.get(id)?.has(message.messageId)
+          ) {
+            const previous =
+              feed.historyStatuses.get(message.messageId) ?? "SENT";
+            if (
+              RECEIPT_PRECEDENCE[message.deliveryStatus] >
+              RECEIPT_PRECEDENCE[previous]
+            )
+              feed.historyStatuses.set(
+                message.messageId,
+                message.deliveryStatus,
+              );
+          }
+          mergeMessage(message);
+        }
         void loadProfiles(
           page.items.flatMap((message) =>
             message.isDeleted ? [] : [message.senderId],
@@ -600,6 +791,62 @@ export function createMessagingSession(sessionExpired: () => void) {
     }
   }
 
+  function clearSendTimer(clientId: string) {
+    window.clearTimeout(sendTimers.get(clientId));
+    sendTimers.delete(clientId);
+  }
+
+  function applySendRejection(
+    id: string,
+    clientId: string,
+    code?: string,
+    retryable = false,
+  ) {
+    const entry = feeds.get(id)?.pending.get(clientId);
+    if (!entry || entry.status === "failed") return;
+    clearSendTimer(clientId);
+    entry.status = retryable ? "retry" : "failed";
+    const inaccessible = code === "dialog.not_found";
+    entry.problem = {
+      text: inaccessible
+        ? "диалог больше недоступен."
+        : "сервер отклонил сообщение.",
+      retryAt: 0,
+    };
+    if (inaccessible) void refreshList();
+  }
+
+  function applySendResult(
+    id: string,
+    entry: PendingMessage,
+    message: MessageSnapshot,
+  ) {
+    const feed = feeds.get(id);
+    if (!live() || feed?.pending.get(entry.request.clientMessageId) !== entry)
+      return;
+    clearSendTimer(entry.request.clientMessageId);
+    feed.pending.delete(entry.request.clientMessageId);
+    mergeMessage(message);
+  }
+
+  async function settleSend(
+    id: string,
+    entry: PendingMessage,
+    messageId: string,
+  ) {
+    const clientId = entry.request.clientMessageId;
+    if (settlingSends.has(clientId)) return;
+    settlingSends.add(clientId);
+    try {
+      const message = await http.readMessage(id, messageId);
+      applySendResult(id, entry, message);
+    } catch (cause) {
+      if (!authFailure(cause)) void sync();
+    } finally {
+      settlingSends.delete(clientId);
+    }
+  }
+
   async function attemptSend(id: string, entry: PendingMessage) {
     const feed = feeds.get(id);
     if (!live() || !feed || !canRetry(entry.problem)) return;
@@ -610,13 +857,48 @@ export function createMessagingSession(sessionExpired: () => void) {
       feeds.get(id) === feed &&
       feed.pending.get(entry.request.clientMessageId) === entry;
     try {
-      const { message } = await http.send(id, entry.request);
-      if (live() && feeds.get(id) === feed) {
-        feed.pending.delete(entry.request.clientMessageId);
-        mergeMessage(message);
+      const transport =
+        entry.transport === "http" || !realtime.canSend ? "http" : "ws";
+      if (transport === "http" && entry.transport === "ws") {
+        if (syncTask) await syncTask;
+        if (!relevant() || entry.status !== "sending") return;
+        const reconciled = await sync();
+        if (!relevant() || entry.status !== "sending") return;
+        if (!reconciled) {
+          entry.status = "retry";
+          entry.problem = syncProblem.value ?? {
+            text: "не удалось проверить исход отправки.",
+            retryAt: 0,
+          };
+          return;
+        }
       }
+      entry.transport = transport;
+      if (transport === "http") {
+        const { message } = await http.send(id, entry.request);
+        applySendResult(id, entry, message);
+        return;
+      }
+      await realtime.command("message.send.v1", {
+        dialogId: id,
+        ...entry.request,
+        attachmentIds: [],
+      });
+      if (!relevant() || entry.status !== "sending") return;
+      entry.status = "queued";
+      sendTimers.set(
+        entry.request.clientMessageId,
+        window.setTimeout(async () => {
+          clearSendTimer(entry.request.clientMessageId);
+          await sync();
+          if (!relevant() || entry.status !== "queued") return;
+          entry.status = "retry";
+          entry.problem = { text: "подтверждение ещё не пришло.", retryAt: 0 };
+        }, SEND_RESULT_TIMEOUT),
+      );
     } catch (cause) {
-      if (authFailure(cause) || !relevant()) return;
+      if (authFailure(cause) || !relevant() || entry.status !== "sending")
+        return;
       if (accessLost(cause)) revoke(id);
       else {
         entry.status = temporary(cause) ? "retry" : "failed";
@@ -629,10 +911,15 @@ export function createMessagingSession(sessionExpired: () => void) {
     const feed = feeds.get(id);
     if (!feed || !live()) return;
     const request = Object.freeze({ clientMessageId: newCommandId(), text });
-    const pending = reactive<PendingMessage>({ request, status: "sending" });
+    const pending = reactive<PendingMessage>({
+      request,
+      status: "sending",
+      createdAt: new Date().toISOString(),
+    });
     feed.pending.set(request.clientMessageId, pending);
-    drafts.delete(id);
+    setDraft(id, "");
     void attemptSend(id, pending);
+    return request.clientMessageId;
   }
 
   function retrySend(id: string, clientMessageId: string) {
@@ -644,7 +931,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     const feed = feeds.get(id);
     const entry = feed?.pending.get(clientMessageId);
     if (!feed || entry?.status !== "failed" || drafts.get(id)?.trim()) return;
-    drafts.set(id, entry.request.text);
+    setDraft(id, entry.request.text);
     feed.pending.delete(clientMessageId);
   }
 
@@ -735,13 +1022,14 @@ export function createMessagingSession(sessionExpired: () => void) {
     }
   }
 
-  function applyEvents(items: SyncEntry[]) {
+  function applyEvents(items: SyncEntry[], countIncoming: boolean) {
     const authors: string[] = [];
     for (const event of items) {
-      if (events.has(event.eventId) && !event.message && !event.receipt)
-        continue;
+      const seen = events.has(event.eventId);
+      if (seen && !event.message && !event.receipt) continue;
       switch (event.type) {
         case "receipt.watermark_advanced.v1":
+        case "receipt.watermark_advanced.v2":
           if (event.receipt?.dialogId === event.dialogId)
             mergeReceipt(event.receipt);
           break;
@@ -766,13 +1054,48 @@ export function createMessagingSession(sessionExpired: () => void) {
             event.message?.dialogId === event.dialogId &&
             !revoked.has(event.dialogId)
           ) {
-            mergeMessage(event.message);
+            const confirmation = event.sendConfirmation;
+            const pending =
+              event.type === "message.persisted.v1" &&
+              event.message.isDeleted &&
+              confirmation
+                ? feeds
+                    .get(event.dialogId)
+                    ?.pending.get(confirmation.clientMessageId)
+                : undefined;
+            if (pending)
+              applySendResult(event.dialogId, pending, event.message);
+            else mergeMessage(event.message);
             if (!event.message.isDeleted) authors.push(event.message.senderId);
+            if (
+              countIncoming &&
+              !seen &&
+              event.type === "message.created.v1" &&
+              !event.message.isDeleted &&
+              event.message.senderId !== ownerId &&
+              event.message.position >
+                (visibleThrough.get(event.dialogId) ?? 0) &&
+              !deleted.get(event.dialogId)?.has(event.message.messageId)
+            ) {
+              if (!newByDialog.has(event.dialogId))
+                newByDialog.set(event.dialogId, new Map());
+              newByDialog
+                .get(event.dialogId)!
+                .set(event.message.messageId, event.message.position);
+            }
             if (!cards.has(event.dialogId)) {
               if (!needsList) accessRevision++;
               needsList = true;
             }
           }
+          break;
+        case "message.rejected.v1":
+          if (event.sendRejection)
+            applySendRejection(
+              event.dialogId,
+              event.sendRejection.clientMessageId,
+              event.sendRejection.code,
+            );
           break;
       }
       events.add(event.eventId);
@@ -781,29 +1104,57 @@ export function createMessagingSession(sessionExpired: () => void) {
   }
 
   async function drainSync() {
+    const countIncoming = cursor !== null && recovery !== "replay";
     let more: boolean;
     do {
       const page = await http.sync(cursor);
       if (!live()) return;
       if (page.hasMore && page.cursor === cursor)
         throw new Error("sync cursor did not advance");
-      applyEvents(page.items);
+      applyEvents(page.items, countIncoming);
       cursor = page.cursor;
       more = page.hasMore;
     } while (more);
   }
 
-  async function sync() {
-    if (!live() || syncRunning || document.hidden || !navigator.onLine) return;
+  function sync(): Promise<boolean> {
+    if (!live() || !navigator.onLine) return Promise.resolve(false);
+    if (syncTask) {
+      syncRequested = true;
+      return syncTask;
+    }
     window.clearTimeout(syncTimer);
-    syncRunning = true;
+    syncTimer = undefined;
+    syncRequested = false;
+    syncTask = runSync().then((success) => {
+      syncTask = null;
+      if (!live() || !navigator.onLine) return success;
+      if (success && syncRequested) void sync();
+      else if (!success || (!realtime.canSend && !document.hidden)) {
+        const delay = Math.max(
+          syncInterval,
+          (syncProblem.value?.retryAt ?? 0) - Date.now(),
+        );
+        syncTimer = window.setTimeout(
+          () => {
+            if (!success || !document.hidden) void sync();
+          },
+          Math.min(delay, 2_147_483_647),
+        );
+      }
+      return success;
+    });
+    return syncTask;
+  }
+
+  async function runSync() {
+    if (!canRetry(syncProblem.value)) return false;
     try {
-      if (!canRetry(syncProblem.value)) return;
       let restarted = false;
       while (live()) {
         if (recovery === "snapshot") {
           await refreshList();
-          if (!live()) return;
+          if (!live()) return false;
           if (listProblem.value) throw listProblem.value;
           if (activeFeed.value) {
             await readHistory(null, true);
@@ -820,22 +1171,29 @@ export function createMessagingSession(sessionExpired: () => void) {
           recovery = "replay";
           continue;
         }
-        if (!live()) return;
+        if (!live()) return false;
         if (recovery === "replay") {
           recovery = "snapshot";
           continue;
         }
-        if (needsList || Date.now() - lastListRead >= LIST_REFRESH_INTERVAL) {
+        if (needsList || socketLost) {
           needsList = false;
+          socketLost = false;
           await refreshList();
-          if (listProblem.value) needsList = true;
+          if (listProblem.value) {
+            needsList = true;
+            throw listProblem.value;
+          }
         }
+        if (activeFeed.value?.refreshStatuses && !activeFeed.value.busy)
+          await readHistory(null);
         break;
       }
       syncProblem.value = null;
       syncInterval = SYNC_INTERVAL;
+      return live();
     } catch (cause) {
-      if (authFailure(cause)) return;
+      if (!live() || authFailure(cause)) return false;
       syncProblem.value =
         typeof cause === "object" &&
         cause !== null &&
@@ -844,21 +1202,13 @@ export function createMessagingSession(sessionExpired: () => void) {
           ? (cause as Problem)
           : problem(cause);
       syncInterval = Math.min(MAX_SYNC_INTERVAL, syncInterval * 2);
-    } finally {
-      syncRunning = false;
-      if (live() && !document.hidden && navigator.onLine) {
-        const delay = Math.max(
-          syncInterval,
-          (syncProblem.value?.retryAt ?? 0) - Date.now(),
-        );
-        syncTimer = window.setTimeout(sync, Math.min(delay, 2_147_483_647));
-      }
+      return false;
     }
   }
 
   function refreshOnReturn() {
     if (document.hidden || !navigator.onLine) return;
-    void refreshList();
+    realtime.connect();
     void sync();
     scheduleReceipts();
   }
@@ -866,16 +1216,20 @@ export function createMessagingSession(sessionExpired: () => void) {
   function start(userId: string) {
     if (ownerId || controller.signal.aborted) return;
     ownerId = userId;
+    loadDrafts();
     document.addEventListener("visibilitychange", refreshOnReturn);
     window.addEventListener("online", refreshOnReturn);
     void refreshList();
     void sync();
+    realtime.connect();
   }
 
   function stop() {
     controller.abort();
+    realtime.stop();
     window.clearTimeout(syncTimer);
     window.clearTimeout(receiptTimer);
+    for (const id of sendTimers.keys()) clearSendTimer(id);
     document.removeEventListener("visibilitychange", refreshOnReturn);
     window.removeEventListener("online", refreshOnReturn);
     select(null);
@@ -885,9 +1239,13 @@ export function createMessagingSession(sessionExpired: () => void) {
     feeds.clear();
     receipts.clear();
     pendingReceipts.clear();
+    submittedReceipts.clear();
+    settlingSends.clear();
     deleted.clear();
     profiles.clear();
     drafts.clear();
+    newByDialog.clear();
+    visibleThrough.clear();
     groupOperations.clear();
     events.clear();
     revoked.clear();
@@ -906,6 +1264,8 @@ export function createMessagingSession(sessionExpired: () => void) {
     groups,
     profiles,
     drafts,
+    setDraft,
+    clearDrafts,
     groupOperations,
     listLoading,
     listProblem,
@@ -913,10 +1273,29 @@ export function createMessagingSession(sessionExpired: () => void) {
     accessNotice,
     changeMessage,
     receiptStatus,
-    markRead: (message: Message) => queueReceipt(message, "READ"),
+    async readReaders(message: Message, cursor: string | null) {
+      try {
+        const page = await http.readers(
+          message.dialogId,
+          message.messageId,
+          cursor,
+        );
+        if (live() && !revoked.has(message.dialogId)) {
+          void loadProfiles(page.items.map((item) => item.readerId));
+          return page;
+        }
+      } catch (cause) {
+        if (!authFailure(cause)) throw cause;
+      }
+    },
+    newMessageCount: (id: string) => newByDialog.get(id)?.size ?? 0,
+    markRead(message: Message) {
+      clearNewThrough(message.dialogId, message.position);
+      queueReceipt(message, "READ");
+    },
     refreshList,
+    refreshSync: sync,
     refreshGroupDetails,
-    sync,
     select,
     openDirect,
     readHistory,
