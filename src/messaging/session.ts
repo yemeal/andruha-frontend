@@ -113,7 +113,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   const accessNotice = ref("");
   const events = new Set<string>();
   const revoked = new Set<string>();
-  const requestedProfiles = new Set<string>();
+  const requestedProfiles = reactive(new Set<string>());
   const dialogList = computed(() =>
     order.value
       .map((id) => cards.get(id)!)
@@ -1297,6 +1297,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     peerTyping: typing.peerTyping,
     composerTyping: (text: string) => typing.input(!!text.trim()),
     stopTyping: typing.stop,
+    profilePending: (userId: string) => requestedProfiles.has(userId),
     groups,
     profiles,
     drafts,

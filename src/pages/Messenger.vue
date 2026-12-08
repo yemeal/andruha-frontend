@@ -93,6 +93,7 @@ const router = useRouter();
 type Chat = {
   id: string;
   name: string;
+  namePending?: boolean;
   kind: Dialog["kind"];
   personId?: string;
   person?: PublicProfile;
@@ -169,16 +170,18 @@ const activeGroup = computed(() =>
 );
 const chats = computed<Chat[]>(() =>
   dialogList.value.map((dialog) => {
-    const name = dialogName(dialog);
+    const personId =
+      dialog.kind === "DIRECT"
+        ? dialog.participantIds.find((id) => id !== user.value?.id)
+        : undefined;
+    const person = personId ? messaging.profiles.get(personId) : undefined;
     return {
       id: dialog.dialogId,
-      name,
+      name: dialogName(dialog),
+      namePending: !!personId && !person && messaging.profilePending(personId),
       kind: dialog.kind,
-      personId:
-        dialog.kind === "DIRECT"
-          ? dialog.participantIds.find((id) => id !== user.value?.id)
-          : undefined,
-      person: dialog.kind === "DIRECT" ? peerProfile(dialog) : undefined,
+      personId,
+      person,
       preview:
         dialog.lastMessage?.text ??
         (dialog.kind === "GROUP"
@@ -192,8 +195,8 @@ const chats = computed<Chat[]>(() =>
       subtitle:
         dialog.kind === "GROUP"
           ? memberCount(dialog.participantIds.length)
-          : peerProfile(dialog)?.username
-            ? "@" + peerProfile(dialog)?.username
+          : person?.username
+            ? "@" + person.username
             : undefined,
     };
   }),
@@ -297,8 +300,8 @@ function dialogName(dialog: Dialog) {
   if (dialog.kind === "SAVED") return "избранное";
   if (dialog.kind === "GROUP")
     return groups.get(dialog.dialogId)?.title ?? "группа";
-  const peer = dialog.participantIds.find((id) => id !== user.value?.id);
-  return peer ? participantName(peer) : "собеседник";
+  const person = peerProfile(dialog);
+  return person ? profileName(person) : "собеседник";
 }
 const search = ref("");
 const filtered = computed(() =>
@@ -2102,6 +2105,7 @@ async function retryChats() {
             :class="['chat-item', { active: activeId === chat.id }]"
             :tabindex="tabChatId === chat.id ? 0 : -1"
             :aria-current="activeId === chat.id ? 'true' : undefined"
+            :aria-busy="chat.namePending || undefined"
             :aria-keyshortcuts="
               !isMobile ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined
             "
@@ -2110,6 +2114,7 @@ async function retryChats() {
           >
             <ChatAvatar
               :name="chat.name"
+              :class="{ 'chat-item-avatar-pending': chat.namePending }"
               :identity="chat.personId ?? chat.id"
               :kind="
                 chat.kind === 'GROUP'
@@ -2122,10 +2127,17 @@ async function retryChats() {
             />
             <span class="chat-item-copy"
               ><span class="chat-item-top"
-                ><strong
-                  ><ProfileName
+                ><strong>
+                  <span
+                    v-if="chat.namePending"
+                    class="chat-item-name-placeholder"
+                    aria-hidden="true"
+                  ></span>
+                  <ProfileName
+                    v-else
                     :name="chat.name"
-                    :verified="chat.person?.is_verified" /></strong
+                    :verified="chat.person?.is_verified"
+                  /> </strong
                 ><small v-if="chat.time">{{ chat.time }}</small></span
               ><span
                 v-if="chat.preview || chat.newCount"
