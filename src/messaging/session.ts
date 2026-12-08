@@ -21,6 +21,7 @@ import {
   type SyncEntry,
 } from "./http";
 import { createRealtime } from "./realtime";
+import { createTyping } from "./typing";
 
 const SYNC_INTERVAL = 5000;
 const MAX_SYNC_INTERVAL = 60000;
@@ -145,16 +146,32 @@ export function createMessagingSession(sessionExpired: () => void) {
   let selection = 0;
   const realtime = createRealtime({
     ready() {
+      watchTyping();
       void sync();
       scheduleReceipts();
     },
     disconnected() {
+      typing.select(null);
       if (!navigator.onLine && !syncProblem.value)
         syncProblem.value = { text: "нет подключения к сети.", retryAt: 0 };
       socketLost = true;
       void sync();
     },
     notice(frame) {
+      if (frame.type === "typing.changed.v1") {
+        const dialog = activeId.value && cards.get(activeId.value);
+        const payload = frame.payload;
+        if (
+          dialog &&
+          dialog.kind === "DIRECT" &&
+          payload?.userId &&
+          payload.userId !== ownerId &&
+          dialog.participantIds.includes(payload.userId)
+        ) {
+          typing.receive(payload);
+        }
+        return;
+      }
       if (frame.type === "sync.required.v1") {
         if (frame.eventId && events.has(frame.eventId)) return;
         void sync();
@@ -185,6 +202,19 @@ export function createMessagingSession(sessionExpired: () => void) {
     },
     authFailure,
   });
+  const typing = createTyping(realtime.typing);
+
+  function watchTyping() {
+    const id = activeId.value;
+    typing.select(
+      realtime.canType &&
+        !document.hidden &&
+        id &&
+        cards.get(id)?.kind === "DIRECT"
+        ? id
+        : null,
+    );
+  }
 
   function live() {
     return !!ownerId && !controller.signal.aborted;
@@ -660,6 +690,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     if (previous) previous.busy = false;
     selection++;
     activeId.value = id;
+    watchTyping();
     if (!id) return;
     accessNotice.value = "";
     if (!cards.has(id)) return;
@@ -910,6 +941,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   function send(id: string, text: string) {
     const feed = feeds.get(id);
     if (!feed || !live()) return;
+    if (activeId.value === id) typing.stop();
     const request = Object.freeze({ clientMessageId: newCommandId(), text });
     const pending = reactive<PendingMessage>({
       request,
@@ -1207,6 +1239,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   }
 
   function refreshOnReturn() {
+    watchTyping();
     if (document.hidden || !navigator.onLine) return;
     realtime.connect();
     void sync();
@@ -1261,6 +1294,9 @@ export function createMessagingSession(sessionExpired: () => void) {
     activeId,
     activeFeed,
     dialogList,
+    peerTyping: typing.peerTyping,
+    composerTyping: (text: string) => typing.input(!!text.trim()),
+    stopTyping: typing.stop,
     groups,
     profiles,
     drafts,

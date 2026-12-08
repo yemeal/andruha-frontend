@@ -148,6 +148,7 @@ const {
   activeId,
   activeFeed,
   dialogList,
+  peerTyping,
   groups,
   groupOperations,
   accessNotice,
@@ -351,7 +352,10 @@ const composerText = computed({
   get: () => editing.value?.text ?? draft.value,
   set: (text: string) => {
     if (editing.value) editing.value.text = text;
-    else draft.value = text;
+    else {
+      draft.value = text;
+      messaging.composerTyping(text);
+    }
   },
 });
 const messageTooLong = computed(
@@ -2190,9 +2194,11 @@ async function retryChats() {
                 ><ProfileName
                   :name="activeChat.name"
                   :verified="activeChat.person?.is_verified" /></strong
-              ><small v-if="activeChat.subtitle">{{
-                activeChat.subtitle
-              }}</small></span
+              ><small
+                role="status"
+                :class="{ 'sr-only': !peerTyping && !activeChat.subtitle }"
+                >{{ peerTyping ? "пишет…" : activeChat.subtitle }}</small
+              ></span
             >
           </component>
           <button
@@ -2515,6 +2521,7 @@ async function retryChats() {
                 v-model="composerText"
                 autocomplete="off"
                 placeholder="написать сообщение…"
+                @blur="messaging.stopTyping"
               />
             </template>
             <button

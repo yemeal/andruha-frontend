@@ -10,13 +10,22 @@ type Frame = {
   payload?: {
     sendAvailable?: boolean;
     receiptsAvailable?: boolean;
+    typingAvailable?: boolean;
     clientMessageId?: string;
     messageId?: string;
     code?: string;
     retryable?: boolean;
     retryAfterMs?: number;
+    dialogId?: string;
+    userId?: string;
+    leaseId?: string;
+    state?: string;
+    expiresInMs?: number;
   };
 };
+
+export type TypingFrame =
+  "typing.watch.v1" | "typing.started.v1" | "typing.stopped.v1";
 
 export function createRealtime(handlers: {
   ready: () => void;
@@ -28,6 +37,7 @@ export function createRealtime(handlers: {
   let ready = false;
   let sendAvailable = false;
   let receiptsAvailable = false;
+  let typingAvailable = false;
   let stopped = false;
   let reconnectDelay = 500;
   let reconnectTimer: number | undefined;
@@ -96,6 +106,7 @@ export function createRealtime(handlers: {
         // Legacy gateways can announce a notification-only connection.
         sendAvailable = frame.payload?.sendAvailable === true;
         receiptsAvailable = frame.payload?.receiptsAvailable === true;
+        typingAvailable = frame.payload?.typingAvailable === true;
         reconnectDelay = 500;
         handlers.ready();
       } else if (frame.type === "auth.expiring.v1") {
@@ -147,6 +158,20 @@ export function createRealtime(handlers: {
     },
     get canSendReceipts() {
       return this.canSend && receiptsAvailable;
+    },
+    get canType() {
+      return this.ready && typingAvailable;
+    },
+    typing(type: TypingFrame, dialogId: string | null) {
+      const current = socket;
+      if (!ready || !typingAvailable || current?.readyState !== WebSocket.OPEN)
+        return false;
+      try {
+        current.send(JSON.stringify({ type, payload: { dialogId } }));
+        return true;
+      } catch {
+        return false;
+      }
     },
     command(type: "message.send.v1" | "receipt.advance.v1", payload: object) {
       return new Promise<void>((resolve, reject) => {
