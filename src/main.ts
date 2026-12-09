@@ -1,18 +1,37 @@
 import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
-import Landing from "./pages/Landing.vue";
-import Auth from "./pages/Auth.vue";
-import Messenger from "./pages/Messenger.vue";
+import { getCurrentUser } from "./api";
 import "./styles.css";
+
+const loadAuth = () => import("./pages/Auth.vue");
+
+async function guestOnly() {
+  try {
+    await getCurrentUser();
+  } catch {
+    return;
+  }
+  return { path: "/app", replace: true };
+}
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/", component: Landing },
-    { path: "/login", component: Auth, props: { kind: "login" } },
-    { path: "/register", component: Auth, props: { kind: "register" } },
-    { path: "/app", component: Messenger },
+    { path: "/", component: () => import("./pages/Landing.vue") },
+    {
+      path: "/login",
+      component: loadAuth,
+      props: { kind: "login" },
+      beforeEnter: guestOnly,
+    },
+    {
+      path: "/register",
+      component: loadAuth,
+      props: { kind: "register" },
+      beforeEnter: guestOnly,
+    },
+    { path: "/app", component: () => import("./pages/Messenger.vue") },
   ],
   scrollBehavior() {
     return { top: 0 };

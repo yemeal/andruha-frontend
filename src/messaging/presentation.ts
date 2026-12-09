@@ -1,4 +1,33 @@
 import type { PublicProfile } from "../api";
+import type { Message } from "./http";
+import type { PendingMessage, ReceiptStatus } from "./session";
+
+export type HistoryMessage = {
+  id: string;
+  key: string;
+  text: string;
+  mine: boolean;
+  sentAt?: string;
+  senderId?: string;
+  pending?: PendingMessage;
+  confirmed?: Message;
+  receiptStatus?: ReceiptStatus;
+};
+
+const avatarTones = [
+  "iris",
+  "mint",
+  "apricot",
+  "rose",
+  "sky",
+  "lilac",
+] as const;
+
+export function avatarTone(identity: string) {
+  let hash = 0;
+  for (const char of identity) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+  return avatarTones[hash % avatarTones.length];
+}
 
 export function profileName(person?: PublicProfile | null, id?: string) {
   return (

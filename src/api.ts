@@ -18,11 +18,19 @@ export type Profile = PublicProfile & {
   updated_at: string | null;
   version: number;
 };
+export type Theme = "system" | "light" | "dark";
+export type ThemeSettings = { theme: Theme; etag: string; version: number };
 export type RegistrationResult = {
   userId: string;
   registrationId?: string;
   status?: "PENDING";
 };
+
+const ownSettingsPath = "/api/v1/settings/me";
+
+export function isTheme(value: unknown): value is Theme {
+  return value === "system" || value === "light" || value === "dark";
+}
 
 export class ApiError extends Error {
   constructor(
@@ -81,7 +89,8 @@ async function request(path: string, init: RequestInit = {}) {
 let refreshPromise: Promise<void> | null = null;
 let logoutPromise: Promise<void> | null = null;
 let accessGeneration = 0;
-async function refreshSession() {
+export async function refreshSession() {
+  if (logoutPromise) throw new DOMException("Session is closing", "AbortError");
   if (!refreshPromise) {
     refreshPromise = request("/api/v1/auth/refresh", {
       method: "POST",
@@ -156,6 +165,66 @@ export async function getCurrentUser(
 export async function getMyProfile(signal?: AbortSignal): Promise<Profile> {
   const response = await authenticated("/api/v1/profiles/me", { signal });
   return response.json();
+}
+
+async function readThemeSettings(
+  response: Response,
+  ownerId: string,
+): Promise<ThemeSettings> {
+  const data = (await response.json()) as {
+    user_id?: unknown;
+    theme?: unknown;
+    version?: unknown;
+  } | null;
+  if (data?.user_id !== ownerId) {
+    throw new ApiError(
+      403,
+      "settings.account_changed",
+      "Settings owner changed",
+    );
+  }
+  // A proxy can weaken or omit this header when compressing the response.
+  const etag = response.headers.get("ETag")?.replace(/^W\//, "");
+  if (
+    !isTheme(data.theme) ||
+    typeof data.version !== "number" ||
+    !Number.isSafeInteger(data.version) ||
+    data.version <= 0 ||
+    (etag !== undefined && etag !== `"${data.version}"`)
+  ) {
+    throw new ApiError(
+      502,
+      "settings.invalid_response",
+      "Invalid theme settings",
+    );
+  }
+  return {
+    theme: data.theme,
+    version: data.version,
+    etag: `"${data.version}"`,
+  };
+}
+
+export async function getMyTheme(ownerId: string, signal: AbortSignal) {
+  const response = await authenticated(ownSettingsPath, {
+    signal,
+    cache: "no-store",
+  });
+  return readThemeSettings(response, ownerId);
+}
+
+export async function updateMyTheme(
+  ownerId: string,
+  change: { theme: Theme; etag: string; key: string },
+  signal: AbortSignal,
+) {
+  const response = await authenticated(ownSettingsPath, {
+    method: "PATCH",
+    signal,
+    headers: { "If-Match": change.etag, "Idempotency-Key": change.key },
+    body: JSON.stringify({ theme: change.theme }),
+  });
+  return readThemeSettings(response, ownerId);
 }
 
 export async function updateMyProfile(

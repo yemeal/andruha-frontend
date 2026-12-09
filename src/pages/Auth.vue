@@ -49,7 +49,7 @@ async function submit() {
     }
     await login(email.value.trim(), password.value);
     await getCurrentUser();
-    await router.push("/app");
+    await router.replace("/app");
   } catch (cause) {
     error.value = humanError(cause);
   } finally {
@@ -70,7 +70,7 @@ async function submit() {
         >андрюха<span class="brand-dot">.</span></RouterLink
       >
       <img
-        :src="isRegister ? '/fox-envelope.png' : '/fox-front.png'"
+        :src="isRegister ? '/art/fox-envelope.webp' : '/art/fox-front.webp'"
         :alt="
           isRegister
             ? 'белоснежный лис держит письмо'

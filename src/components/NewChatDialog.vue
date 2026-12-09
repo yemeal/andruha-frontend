@@ -8,10 +8,16 @@ import { avatarUrl, memberCount, profileName } from "../messaging/presentation";
 import { useProfileLookup } from "../messaging/useProfileLookup";
 import ChatAvatar from "./ChatAvatar.vue";
 import ProfileName from "./ProfileName.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 
 const SEARCH_DELAY_MS = 300;
 const PEOPLE_PAGE_SIZE = 12;
 const USERNAME = /^[a-z0-9_]{3,32}$/;
+const CHAT_MODES = [
+  { value: "find", label: "личный чат" },
+  { value: "create", label: "группа" },
+] as const;
+const MODE_OVERSHOOT_PX = 4;
 const props = defineProps<{
   mode: "find" | "create";
   people: PublicProfile[];
@@ -36,6 +42,9 @@ const emit = defineEmits<{
 }>();
 const id = useId();
 const dialog = ref<HTMLDialogElement>();
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let modeResize: Animation | undefined;
+let modeEntrance: Animation | undefined;
 const titleField = ref<HTMLInputElement>();
 const searchField = ref<HTMLInputElement>();
 const group = computed(() => props.mode === "create");
@@ -176,12 +185,49 @@ onMounted(() => {
 });
 watch(
   () => props.mode,
-  async () => {
+  async (mode) => {
+    const element = dialog.value;
+    const previousHeight = element?.offsetHeight ?? 0;
+    modeResize?.cancel();
+    modeEntrance?.cancel();
     query.value = "";
     submitted.value = false;
-    // Keep focus on the switch when navigating it with the arrow keys.
     await nextTick();
-    if (!dialog.value?.contains(document.activeElement)) focusInput();
+    if (!element?.open || !element.isConnected || props.mode !== mode) return;
+    if (!element.contains(document.activeElement)) focusInput();
+    if (reducedMotion.matches || !previousHeight) return;
+
+    const height = element.offsetHeight;
+    const styles = getComputedStyle(element);
+    const duration = Number.parseFloat(
+      styles.getPropertyValue("--chat-motion-control"),
+    );
+    const easing = styles.getPropertyValue("--chat-motion-ease").trim();
+    if (height !== previousHeight) {
+      const overshoot =
+        height + Math.sign(height - previousHeight) * MODE_OVERSHOOT_PX;
+      modeResize = element.animate(
+        [
+          { height: `${previousHeight}px`, easing },
+          { height: `${overshoot}px`, offset: 0.78, easing: "ease-in-out" },
+          { height: `${height}px` },
+        ],
+        { duration },
+      );
+    }
+    modeEntrance = element.querySelector(".create-body")?.animate(
+      [
+        { opacity: 0.85, transform: "translateY(6px)", easing },
+        {
+          opacity: 1,
+          transform: "translateY(-3px)",
+          offset: 0.75,
+          easing: "ease-in-out",
+        },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration },
+    );
   },
 );
 </script>
@@ -189,40 +235,31 @@ watch(
 <template>
   <dialog
     ref="dialog"
-    class="new-chat-dialog"
+    class="new-chat-dialog chat-glass"
     :aria-labelledby="id + '-heading'"
     @cancel.prevent="emit('close')"
     @click.self="emit('close')"
   >
     <div class="new-chat-surface">
       <header class="create-header">
-        <h2 :id="id + '-heading'">новый чат</h2>
+        <h2 :id="id + '-heading'" tabindex="-1" autofocus>новый чат</h2>
         <button
           type="button"
           class="close-create"
-          autofocus
           aria-label="закрыть"
           @click="emit('close')"
         >
           <X :size="19" />
         </button>
       </header>
-      <div class="create-modes" role="group" aria-label="тип чата">
-        <label
-          v-for="mode in ['find', 'create'] as const"
-          :key="mode"
-          :class="{ current: props.mode === mode }"
-        >
-          <input
-            type="radio"
-            :name="id + '-type'"
-            :checked="props.mode === mode"
-            :disabled="opening || sending"
-            @change="emit('mode', mode)"
-          />
-          {{ mode === "find" ? "личный чат" : "группа" }}
-        </label>
-      </div>
+      <SegmentedControl
+        class="create-modes"
+        label="тип чата"
+        :options="CHAT_MODES"
+        :model-value="mode"
+        :disabled="opening || sending"
+        @update:model-value="emit('mode', $event)"
+      />
       <div class="create-body">
         <form
           v-if="group"
@@ -246,7 +283,6 @@ watch(
               :id="id + '-title'"
               ref="titleField"
               v-model="title"
-              placeholder="например, Планы на выходные"
               :disabled="locked"
               required
               :aria-invalid="!!titleError"
@@ -329,7 +365,7 @@ watch(
             {{ searchHint }}
           </p>
           <template v-if="matches.length">
-            <h3>{{ term ? "найденные люди" : "из твоих чатов" }}</h3>
+            <h3 v-if="!term">из твоих чатов</h3>
             <ul class="candidate-list">
               <li
                 v-for="person in matches.slice(0, visibleCount)"
@@ -385,7 +421,7 @@ watch(
             </button>
           </template>
           <p v-if="group && atLimit" class="picker-hint" role="status">
-            достигнут лимит участников.
+            можно добавить до {{ MAX_INITIAL_MEMBERS }} участников.
           </p>
         </section>
         <p v-if="!group && opening" class="picker-hint" role="status">
@@ -426,17 +462,15 @@ watch(
 <style scoped>
 .new-chat-dialog {
   --gutter: 24px;
-  --dim: #666979;
-  --wash: #f3f4f8;
+  --dim: var(--muted);
+  --wash: var(--chat-hover);
   width: min(470px, calc(100% - 32px));
   max-width: none;
   max-height: none;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 22px;
-  background: white;
   color: var(--ink);
-  box-shadow: 0 12px 56px #20212c23;
   overflow: hidden;
 }
 .new-chat-dialog::backdrop {
@@ -464,6 +498,9 @@ watch(
   font-weight: 700;
   letter-spacing: -0.045em;
 }
+.create-header h2:focus {
+  outline: none;
+}
 .close-create,
 .recipient-search button {
   display: grid;
@@ -483,40 +520,6 @@ watch(
 }
 .create-modes {
   margin: 0 var(--gutter) 4px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  background: var(--wash);
-  padding: 4px;
-  border-radius: 13px;
-}
-.create-modes label {
-  display: flex;
-  position: relative;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--dim);
-  cursor: pointer;
-}
-.create-modes label.current {
-  background: white;
-  color: var(--violet-dark);
-  box-shadow: 0 1px 3px #20212c1a;
-}
-.create-modes input {
-  position: absolute;
-  opacity: 0;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  cursor: inherit;
-}
-.create-modes label:has(input:focus-visible) {
-  outline: 2px solid var(--violet-dark);
 }
 .create-body {
   min-height: 0;
@@ -524,7 +527,7 @@ watch(
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #ceceda transparent;
+  scrollbar-color: var(--chat-field-border) transparent;
   padding-block: 20px;
   padding-inline-start: var(--gutter);
 }
@@ -556,7 +559,7 @@ watch(
   display: grid;
   place-items: center;
   border-radius: 31%;
-  background: #eeefff;
+  background: var(--chat-selected);
   color: var(--violet-dark);
 }
 .group-identity label,
@@ -569,9 +572,9 @@ watch(
 .recipient-search {
   width: 100%;
   min-height: 46px;
-  border: 1px solid #cecfda;
+  border: 1px solid var(--chat-field-border);
   border-radius: 11px;
-  background: white;
+  background: var(--chat-field);
   color: var(--ink);
 }
 .group-identity input {
@@ -580,10 +583,7 @@ watch(
   font-size: var(--touch-input-font-size, 15px);
 }
 .group-identity input[aria-invalid="true"] {
-  border-color: #a42f45;
-}
-.new-chat-dialog input::placeholder {
-  color: #6b6e7f;
+  border-color: var(--chat-danger);
 }
 .recipient-label {
   margin-bottom: 8px;
@@ -616,7 +616,7 @@ watch(
 .recipient-search:focus-within,
 .group-identity input:focus-visible {
   border-color: var(--violet-dark);
-  outline: 2px solid #d3d5ff;
+  outline: 2px solid var(--violet);
   outline-offset: 1px;
 }
 .choose-people h3 {
@@ -652,7 +652,7 @@ watch(
   background: var(--wash);
 }
 .candidate-list button[aria-pressed="true"] {
-  background: #f3f3ff;
+  background: var(--chat-selected);
 }
 .candidate-list .chat-avatar {
   --avatar-size: 40px;
@@ -679,15 +679,15 @@ watch(
   width: 22px;
   height: 22px;
   flex: none;
-  border: 1px solid #c8cad7;
+  border: 1px solid var(--chat-field-border);
   border-radius: 50%;
   color: var(--dim);
   display: grid;
   place-items: center;
 }
 [aria-pressed="true"] .pick-mark {
-  background: var(--violet-dark);
-  border-color: var(--violet-dark);
+  background: var(--violet-surface);
+  border-color: var(--violet-surface);
   color: white;
 }
 .direct-arrow {
@@ -718,7 +718,7 @@ watch(
   gap: 6px;
   padding: 4px 10px 4px 4px;
   min-height: 36px;
-  background: #eeefff;
+  background: var(--chat-selected);
   border: 0;
   border-radius: 20px;
   font-size: 13px;
@@ -740,7 +740,7 @@ watch(
   overflow-wrap: anywhere;
 }
 .create-error {
-  color: #a42f45;
+  color: var(--chat-danger);
 }
 .picker-hint {
   color: var(--dim);
@@ -755,7 +755,7 @@ watch(
 }
 .create-footer {
   padding: 12px var(--gutter) 16px;
-  background: white;
+  background: var(--chat-field);
   border-top: 1px solid var(--line);
 }
 .create-footer .create-error {
@@ -766,18 +766,20 @@ watch(
   padding: 10px 20px;
   border: 0;
   border-radius: 12px;
-  background: var(--violet-surface);
+  background: var(--chat-accent-glass);
+  box-shadow: var(--chat-glass-edge);
   color: white;
   font-size: 15px;
   font-weight: 600;
 }
 .start-group:hover:not(:disabled) {
-  background: var(--violet-dark);
+  background: var(--chat-primary-hover);
 }
 .new-chat-dialog button:disabled {
   opacity: 0.55;
 }
-@media (max-width: 540px) {
+@media (max-width: 780px),
+  (pointer: coarse) and (max-width: 1024px) and (max-height: 500px) {
   .new-chat-dialog {
     --gutter: 20px;
     width: 100%;
@@ -785,12 +787,24 @@ watch(
     border: 0;
     border-radius: 20px 20px 0 0;
   }
+  dialog.new-chat-dialog[open] {
+    animation: new-chat-sheet-in 360ms var(--chat-motion-ease);
+  }
   .new-chat-surface {
     max-height: calc(100dvh - max(8px, env(safe-area-inset-top)));
     padding-bottom: env(safe-area-inset-bottom);
   }
   .picked-people button {
     min-height: 44px;
+  }
+}
+@keyframes new-chat-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  78% {
+    transform: translateY(-4px);
+    animation-timing-function: ease-in-out;
   }
 }
 @media (max-height: 420px) {
