@@ -6,8 +6,15 @@ import { ArrowDown, Menu } from "@lucide/vue";
 import { getCurrentUser } from "../api";
 import DialogueSwipeGame from "../components/DialogueSwipeGame.vue";
 import MemeSpoiler from "../components/MemeSpoiler.vue";
+import { backSwipe, mobileLayout } from "../ui/mobileNavigation";
 
 const menuOpen = ref(false);
+const menuSwipe = backSwipe(
+  () => menuOpen.value,
+  () => {
+    menuOpen.value = false;
+  },
+);
 const isAuthenticated = ref<boolean | null>(null);
 type SnackKind = "berries" | "beetle" | "egg" | "apple";
 type Snack = {
@@ -536,36 +543,44 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main class="landing">
+  <main class="landing" v-on="menuSwipe">
     <section class="hero grain" aria-labelledby="hero-title">
       <header class="site-header">
         <RouterLink
+          tabindex="-1"
           class="brand brand-light"
           to="/"
           aria-label="андрюха, главная страница"
           >андрюха<span class="brand-dot">.</span></RouterLink
         >
         <nav :class="['site-links', { open: menuOpen }]" aria-label="навигация">
-          <a href="#feeling" @click="menuOpen = false">мемы</a>
-          <a href="#dialogue-game" @click="menuOpen = false"
+          <a tabindex="-1" href="#feeling" @click="menuOpen = false">мемы</a>
+          <a tabindex="-1" href="#dialogue-game" @click="menuOpen = false"
             >разобрать диалоги</a
           >
-          <a href="#grove" @click="menuOpen = false">лисий ужин</a>
+          <a tabindex="-1" href="#grove" @click="menuOpen = false"
+            >лисий ужин</a
+          >
         </nav>
         <div class="header-actions">
           <div v-if="isAuthenticated === false" class="header-guest-actions">
-            <RouterLink class="header-login" to="/login">вход</RouterLink>
-            <RouterLink class="header-register" to="/register"
+            <RouterLink tabindex="-1" class="header-login" to="/login"
+              >вход</RouterLink
+            >
+            <RouterLink tabindex="-1" class="header-register" to="/register"
               >регистрация</RouterLink
             >
           </div>
           <RouterLink
+            tabindex="-1"
             v-else-if="isAuthenticated"
             class="header-register"
             to="/app"
+            :replace="mobileLayout.matches"
             ><span class="header-chats-full">перейти к чатам</span
             ><span class="header-chats-short">к чатам</span></RouterLink
           ><button
+            tabindex="-1"
             class="mobile-menu"
             aria-label="открыть меню"
             :aria-expanded="menuOpen"
@@ -581,8 +596,10 @@ onUnmounted(() => {
           <p class="hero-lede">с Андрюхой вы не будете одиноки</p>
           <div class="hero-cta">
             <RouterLink
+              tabindex="-1"
               v-if="isAuthenticated !== null"
               class="primary-cta"
+              :replace="isAuthenticated && mobileLayout.matches"
               :to="isAuthenticated ? '/app' : '/register'"
               >{{
                 isAuthenticated ? "перейти к чатам" : "зарегистрироваться"
@@ -605,7 +622,7 @@ onUnmounted(() => {
           />
           <div class="fox-note">я не подслушиваю. ну... почти)</div>
         </div>
-        <a class="scroll-cue" href="#feeling"
+        <a tabindex="-1" class="scroll-cue" href="#feeling"
           >к мемам <ArrowDown :size="17" aria-hidden="true"
         /></a>
       </div>
@@ -675,6 +692,7 @@ onUnmounted(() => {
         aria-label="мини-игра: передай еду лису и хлопни жука"
       >
         <button
+          tabindex="-1"
           v-for="snack in snacks"
           :key="snack.id"
           :class="[
@@ -778,8 +796,10 @@ onUnmounted(() => {
         <div class="closing-copy">
           <h2 id="closing-title">всё, пора<br />писать.</h2>
           <RouterLink
+            tabindex="-1"
             v-if="isAuthenticated !== null"
             class="closing-button"
+            :replace="isAuthenticated && mobileLayout.matches"
             :to="isAuthenticated ? '/app' : '/register'"
             >{{
               isAuthenticated ? "перейти к чатам" : "зарегистрироваться"
@@ -797,7 +817,7 @@ onUnmounted(() => {
       </div>
     </section>
     <footer class="landing-footer">
-      <RouterLink class="brand" to="/"
+      <RouterLink tabindex="-1" class="brand" to="/"
         >андрюха<span class="brand-dot">.</span></RouterLink
       >
       <span class="footer-note">тут можно без повода.</span>

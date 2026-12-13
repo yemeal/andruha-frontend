@@ -1,26 +1,40 @@
 import { ApiError, getCurrentUser, refreshSession } from "../api";
+import type { SyncPage } from "./http";
 
 const COMMAND_TIMEOUT = 10000;
 const MAX_RECONNECT_DELAY = 15000;
 
-type Frame = {
+export type PresencePayload = {
+  userId?: string;
+  online?: boolean;
+  lastSeenAt?: number | null;
+  expiresInMs?: number;
+};
+
+export type RealtimeFrame = {
   type: string;
   requestId?: string;
   eventId?: string;
-  payload?: {
+  payload?: PresencePayload & {
+    syncAvailable?: boolean;
+    cursor?: string;
+    hasMore?: boolean;
     sendAvailable?: boolean;
     receiptsAvailable?: boolean;
     typingAvailable?: boolean;
+    typingListAvailable?: boolean;
+    typingGroupAvailable?: boolean;
+    presenceAvailable?: boolean;
+    presenceListAvailable?: boolean;
     clientMessageId?: string;
     messageId?: string;
     code?: string;
     retryable?: boolean;
     retryAfterMs?: number;
     dialogId?: string;
-    userId?: string;
     leaseId?: string;
     state?: string;
-    expiresInMs?: number;
+    items?: PresencePayload[];
   };
 };
 
@@ -30,20 +44,28 @@ export type TypingFrame =
 export function createRealtime(handlers: {
   ready: () => void;
   disconnected: () => void;
-  notice: (frame: Frame) => void;
+  notice: (frame: RealtimeFrame) => void;
   authFailure: (cause: unknown) => boolean;
 }) {
   let socket: WebSocket | undefined;
   let ready = false;
+  let syncAvailable = false;
   let sendAvailable = false;
   let receiptsAvailable = false;
   let typingAvailable = false;
+  let typingListAvailable = false;
+  let typingGroupAvailable = false;
+  let presenceAvailable = false;
+  let presenceListAvailable = false;
   let stopped = false;
   let reconnectDelay = 500;
   let reconnectTimer: number | undefined;
   let handshakeTimer: number | undefined;
   let refreshing = false;
-  const commands = new Map<string, (error?: ApiError) => void>();
+  const commands = new Map<
+    string,
+    (result: RealtimeFrame | ApiError) => void
+  >();
 
   function unavailable() {
     return new ApiError(503, "transport.unavailable", "");
@@ -93,7 +115,7 @@ export function createRealtime(handlers: {
     connection.addEventListener("message", (event) => {
       if (socket !== connection || stopped || typeof event.data !== "string")
         return;
-      let frame: Frame;
+      let frame: RealtimeFrame;
       try {
         frame = JSON.parse(event.data);
       } catch {
@@ -103,30 +125,43 @@ export function createRealtime(handlers: {
       if (frame.type === "connection.ready.v1") {
         window.clearTimeout(handshakeTimer);
         ready = true;
-        // Legacy gateways can announce a notification-only connection.
+        syncAvailable = frame.payload?.syncAvailable === true;
         sendAvailable = frame.payload?.sendAvailable === true;
         receiptsAvailable = frame.payload?.receiptsAvailable === true;
         typingAvailable = frame.payload?.typingAvailable === true;
+        typingListAvailable = frame.payload?.typingListAvailable === true;
+        typingGroupAvailable = frame.payload?.typingGroupAvailable === true;
+        presenceAvailable = frame.payload?.presenceAvailable === true;
+        presenceListAvailable = frame.payload?.presenceListAvailable === true;
         reconnectDelay = 500;
         handlers.ready();
       } else if (frame.type === "auth.expiring.v1") {
         void renew();
       } else if (
+        frame.type === "sync.page.v1" ||
         frame.type === "command.accepted.v1" ||
         frame.type === "error.v1"
       ) {
         const complete = frame.requestId && commands.get(frame.requestId);
         if (complete) {
-          const error =
-            frame.type === "error.v1"
-              ? new ApiError(
-                  frame.payload?.retryable ? 503 : 422,
-                  frame.payload?.code ?? "command.invalid",
-                  "",
-                  Date.now() + (frame.payload?.retryAfterMs ?? 0),
-                )
-              : undefined;
-          complete(error);
+          if (frame.type !== "error.v1") return complete(frame);
+          const code = frame.payload?.code ?? "command.invalid";
+          const status =
+            code === "invalid_cursor"
+              ? 400
+              : code === "full_resync_required"
+                ? 410
+                : frame.payload?.retryable
+                  ? 503
+                  : 422;
+          complete(
+            new ApiError(
+              status,
+              code,
+              "",
+              Date.now() + (frame.payload?.retryAfterMs ?? 0),
+            ),
+          );
         }
       } else handlers.notice(frame);
     });
@@ -148,10 +183,50 @@ export function createRealtime(handlers: {
     });
   }
 
+  function sendControl(frame: object, available: boolean) {
+    const current = socket;
+    if (!ready || !available || current?.readyState !== WebSocket.OPEN)
+      return false;
+    try {
+      current.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function request(
+    type: string,
+    payload: object,
+    available: boolean,
+    reply: string,
+  ) {
+    return new Promise<RealtimeFrame>((resolve, reject) => {
+      const requestId = crypto.randomUUID();
+      const timeout = window.setTimeout(
+        () => complete(unavailable()),
+        COMMAND_TIMEOUT,
+      );
+      function complete(result: RealtimeFrame | ApiError) {
+        window.clearTimeout(timeout);
+        commands.delete(requestId);
+        if (result instanceof ApiError) reject(result);
+        else if (result.type !== reply) reject(unavailable());
+        else resolve(result);
+      }
+      commands.set(requestId, complete);
+      if (!sendControl({ type, requestId, payload }, available))
+        complete(unavailable());
+    });
+  }
+
   return {
     connect,
     get ready() {
       return ready && socket?.readyState === WebSocket.OPEN;
+    },
+    get canSync() {
+      return this.ready && syncAvailable;
     },
     get canSend() {
       return this.ready && sendAvailable;
@@ -162,42 +237,75 @@ export function createRealtime(handlers: {
     get canType() {
       return this.ready && typingAvailable;
     },
-    typing(type: TypingFrame, dialogId: string | null) {
-      const current = socket;
-      if (!ready || !typingAvailable || current?.readyState !== WebSocket.OPEN)
-        return false;
-      try {
-        current.send(JSON.stringify({ type, payload: { dialogId } }));
-        return true;
-      } catch {
-        return false;
-      }
+    get canWatchTypingList() {
+      return this.canType && typingListAvailable;
     },
-    command(type: "message.send.v1" | "receipt.advance.v1", payload: object) {
-      return new Promise<void>((resolve, reject) => {
-        const current = socket;
-        if (!ready || current?.readyState !== WebSocket.OPEN) {
-          reject(unavailable());
-          return;
-        }
-        const requestId = crypto.randomUUID();
-        const timeout = window.setTimeout(
-          () => complete(unavailable()),
-          COMMAND_TIMEOUT,
-        );
-        function complete(error?: ApiError) {
-          window.clearTimeout(timeout);
-          commands.delete(requestId);
-          if (error) reject(error);
-          else resolve();
-        }
-        commands.set(requestId, complete);
-        try {
-          current.send(JSON.stringify({ type, requestId, payload }));
-        } catch {
-          complete(unavailable());
-        }
-      });
+    get canTypeInGroups() {
+      return this.canType && typingGroupAvailable;
+    },
+    get canWatchPresence() {
+      return this.ready && presenceAvailable;
+    },
+    get canWatchListPresence() {
+      return this.canWatchPresence && presenceListAvailable;
+    },
+    typing(
+      type: TypingFrame,
+      dialogId: string | null,
+      includeList?: boolean,
+      groupRevision?: number,
+    ) {
+      return sendControl(
+        {
+          type,
+          payload: {
+            dialogId,
+            includeList: typingListAvailable ? includeList : undefined,
+            groupRevision: typingGroupAvailable ? groupRevision : undefined,
+          },
+        },
+        typingAvailable,
+      );
+    },
+    presence(requestId: string, dialogId: string | null, memberIds?: string[]) {
+      return sendControl(
+        {
+          type: "presence.watch.v1",
+          requestId,
+          payload: { dialogId, memberIds },
+        },
+        presenceAvailable,
+      );
+    },
+    listPresence(requestId: string, dialogIds: readonly string[]) {
+      return sendControl(
+        { type: "presence.list.watch.v1", requestId, payload: { dialogIds } },
+        presenceListAvailable,
+      );
+    },
+    async sync(cursor: string | null): Promise<SyncPage> {
+      const { payload } = await request(
+        "sync.request.v1",
+        { cursor },
+        syncAvailable,
+        "sync.page.v1",
+      );
+      if (
+        !Array.isArray(payload?.items) ||
+        typeof payload.cursor !== "string" ||
+        !payload.cursor ||
+        typeof payload.hasMore !== "boolean"
+      )
+        throw unavailable();
+      return payload as SyncPage;
+    },
+    async command(
+      type: "message.send.v1" | "receipt.advance.v1",
+      payload: object,
+    ) {
+      const available =
+        type === "receipt.advance.v1" ? this.canSendReceipts : this.canSend;
+      await request(type, payload, available, "command.accepted.v1");
     },
     stop() {
       stopped = true;

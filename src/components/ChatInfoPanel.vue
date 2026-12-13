@@ -25,6 +25,14 @@ import {
 } from "../messaging/http";
 import type { createMessagingSession } from "../messaging/session";
 import {
+  AVATAR_ACCEPT,
+  prepareUploads,
+  type Attachment,
+  type MediaUpload,
+} from "../messaging/media";
+import PresenceLabel from "./PresenceLabel.vue";
+import SharedContent from "./SharedContent.vue";
+import {
   avatarTone,
   avatarUrl,
   memberCount,
@@ -33,11 +41,13 @@ import {
 import ChatAvatar from "./ChatAvatar.vue";
 import ProfileName from "./ProfileName.vue";
 import ProfileLookup from "./ProfileLookup.vue";
+import UploadConfirmation from "./UploadConfirmation.vue";
 
 const CONFIRMATION_COPY = {
   transfer: { title: "передать владение?", action: "передать владение" },
   remove: { title: "исключить участника?", action: "исключить" },
   leave: { title: "выйти из группы?", action: "выйти" },
+  avatar: { title: "убрать фото группы?", action: "убрать фото" },
 };
 
 const props = defineProps<{
@@ -55,8 +65,17 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 type Page = "group" | "person" | "edit" | "invite" | "transfer";
-const { groups, profiles, groupOperations, listLoading, listProblem } =
-  props.messaging;
+const {
+  groups,
+  profiles,
+  groupOperations,
+  listLoading,
+  listProblem,
+  presenceAvailable,
+  presenceActivities,
+  presencePending,
+  presenceClock,
+} = props.messaging;
 const detail = computed(() => groups.get(props.dialog.dialogId));
 const title = computed(() => detail.value?.title || "группа");
 const memberIds = computed(() => props.dialog.participantIds);
@@ -70,6 +89,9 @@ const locked = computed(
 );
 const currentPerson = ref(props.personId);
 const page = ref<Page>(currentPerson.value ? "person" : "group");
+const avatarPicker = ref<HTMLInputElement>();
+const avatarUpload = ref<MediaUpload[]>();
+const avatarError = ref("");
 const selectedProfile = ref<PublicProfile>();
 const portraitProfile = computed(
   () =>
@@ -97,7 +119,7 @@ const canTransfer = computed(
 const heading = computed(
   () =>
     ({
-      group: "о группе",
+      group: props.dialog.kind === "SAVED" ? "избранное" : "о группе",
       person: currentPerson.value === props.selfId ? "твой профиль" : "профиль",
       edit: "настройки группы",
       invite: "добавить участника",
@@ -107,7 +129,9 @@ const heading = computed(
 const pane = ref<HTMLElement>();
 const body = ref<HTMLElement>();
 type ConfirmationAction =
-  { type: "transfer" | "remove"; userId: string } | { type: "leave" };
+  | { type: "transfer" | "remove"; userId: string }
+  | { type: "leave" }
+  | { type: "avatar"; objectId: null };
 const confirmation = ref<ConfirmationAction>();
 const confirmationDialog = ref<HTMLDialogElement>();
 const confirmationId = useId();
@@ -118,13 +142,16 @@ function person(id: string) {
 function label(id: string) {
   return profileName(person(id), id);
 }
+function waitingForName(id: string) {
+  return !person(id) && props.messaging.profilePending(id);
+}
 function show(next: Page, id?: string) {
   currentPerson.value = id;
   if (next === "edit") nameInput.value = title.value;
   page.value = next;
 }
 function back() {
-  if (page.value === "group" || !groupChat.value) {
+  if (page.value === "group" || props.personId || !groupChat.value) {
     emit("close");
     return;
   }
@@ -144,9 +171,11 @@ function back() {
         ?.focus();
   });
 }
+defineExpose({ back });
 function onKey(event: KeyboardEvent) {
   if (
     event.key === "Escape" &&
+    !pane.value?.querySelector(".photo-viewer[open]") &&
     !event.defaultPrevented &&
     !confirmation.value
   ) {
@@ -164,6 +193,33 @@ watch(
   () => {
     if (body.value) body.value.scrollTop = 0;
     pane.value?.focus({ preventScroll: true });
+  },
+  { flush: "post" },
+);
+watch(
+  [body, page, presenceAvailable, () => memberIds.value.join("\n")],
+  ([root, current, available], _previous, onCleanup) => {
+    if (!root || current !== "group" || !groupChat.value || !available) return;
+    const dialogId = props.dialog.dialogId;
+    const visible = new Set<string>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.member;
+          if (!id || id === props.selfId) continue;
+          if (entry.intersectionRatio >= 0.1) visible.add(id);
+          else visible.delete(id);
+        }
+        props.messaging.watchGroupPresence(dialogId, [...visible].sort());
+      },
+      { root, threshold: 0.1 },
+    );
+    for (const row of root.querySelectorAll(".roster [data-member]"))
+      observer.observe(row);
+    onCleanup(() => {
+      observer.disconnect();
+      props.messaging.watchGroupPresence(dialogId, []);
+    });
   },
   { flush: "post" },
 );
@@ -205,6 +261,53 @@ watch(
 watch(canTransfer, (allowed) => {
   if (!allowed && page.value === "transfer") show("group");
 });
+watch([owner, page], ([id, currentPage]) => {
+  if (id !== props.selfId || currentPage !== "edit") {
+    avatarUpload.value = undefined;
+    avatarError.value = "";
+  }
+});
+
+function chooseGroupAvatar() {
+  avatarPicker.value?.click();
+}
+
+function selectGroupAvatar(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file || locked.value || owner.value !== props.selfId) return;
+  avatarError.value = "";
+  try {
+    avatarUpload.value = prepareUploads([file], "avatar");
+  } catch (cause) {
+    if (cause instanceof Error) avatarError.value = cause.message;
+  }
+}
+
+async function saveGroupAvatar(_caption: string, [attachment]: Attachment[]) {
+  if (owner.value !== props.selfId)
+    throw new Error("настройки группы недоступны.");
+  const saved = await props.messaging.runGroup(
+    props.dialog.dialogId,
+    {
+      type: "avatar",
+      dialogId: props.dialog.dialogId,
+      objectId: attachment.objectId,
+    },
+    avatarUpload.value?.[0].file.slice(
+      0,
+      attachment.sizeBytes,
+      attachment.mediaType,
+    ),
+  );
+  if (!saved)
+    throw new Error(
+      operation.value?.problem?.text ?? "не удалось сохранить фото группы.",
+    );
+  return true;
+}
+
 async function run(action?: GroupAction) {
   const from = page.value;
   const target = currentPerson.value;
@@ -245,6 +348,8 @@ function add(found: PublicProfile) {
 }
 function canConfirm(action: ConfirmationAction) {
   if (locked.value) return false;
+  if (action.type === "avatar")
+    return owner.value === props.selfId && !!detail.value?.avatarObjectId;
   if (action.type === "leave")
     return !!owner.value && owner.value !== props.selfId;
   const { type, userId } = action;
@@ -285,17 +390,23 @@ function confirmGroupAction() {
   >
     <header class="info-toolbar">
       <button
+        tabindex="-1"
+        data-ui-button="icon"
         class="info-icon"
-        :aria-label="page === 'group' || !groupChat ? 'закрыть' : 'назад'"
+        :aria-label="
+          page === 'group' || personId || !groupChat ? 'закрыть' : 'назад'
+        "
         @click="back"
       >
-        <X v-if="page === 'group' || !groupChat" :size="20" /><ArrowLeft
-          v-else
+        <X
+          v-if="page === 'group' || personId || !groupChat"
           :size="20"
-        />
+        /><ArrowLeft v-else :size="20" />
       </button>
       <h2>{{ heading }}</h2>
       <button
+        tabindex="-1"
+        data-ui-button="icon"
         v-if="page === 'group' && editable"
         class="info-icon"
         aria-label="редактировать группу"
@@ -312,6 +423,8 @@ function confirmGroupAction() {
         {{ operation.problem.text }}
       </p>
       <button
+        tabindex="-1"
+        data-ui-button="secondary"
         v-if="operation.status === 'retry'"
         class="chat-action"
         @click="run()"
@@ -320,7 +433,7 @@ function confirmGroupAction() {
       </button>
     </div>
     <div :key="page" ref="body" class="info-scroll">
-      <template v-if="page === 'group'">
+      <template v-if="page === 'group' && groupChat">
         <div :class="['group-portrait', 'tone-' + avatarTone(dialog.dialogId)]">
           <div class="group-cover" aria-hidden="true">
             <img src="/group-cover-fox.webp" alt="" />
@@ -328,6 +441,8 @@ function confirmGroupAction() {
           <ChatAvatar
             class="group-monogram"
             kind="group"
+            :avatar-object-id="detail?.avatarObjectId"
+            :read-group-avatar="messaging.avatarBlob"
             :name="title"
             :identity="dialog.dialogId"
           />
@@ -335,11 +450,19 @@ function confirmGroupAction() {
           <p>{{ memberCount(memberIds.length) }}</p>
         </div>
       </template>
-      <template v-if="page === 'group' || page === 'transfer'">
+      <SharedContent
+        v-if="page === 'group'"
+        :dialog-id="dialog.dialogId"
+        :messaging="messaging"
+        :viewport="body"
+      />
+      <template v-if="(page === 'group' && groupChat) || page === 'transfer'">
         <section class="roster" aria-label="участники группы">
           <div v-if="page === 'group'" class="roster-title">
             <h3>участники</h3>
             <button
+              tabindex="-1"
+              data-ui-button="secondary"
               v-if="memberIds.length <= MAX_INITIAL_MEMBERS"
               class="invite-button"
               data-open="invite"
@@ -349,12 +472,17 @@ function confirmGroupAction() {
               добавить
             </button>
           </div>
-          <p v-if="listLoading" class="messaging-notice" role="status">
+          <p v-if="listLoading" class="sr-only" role="status">
             обновляем состав…
           </p>
           <div v-if="listProblem">
             <p class="form-error" role="alert">{{ listProblem.text }}</p>
-            <button class="chat-action" @click="messaging.refreshList">
+            <button
+              tabindex="-1"
+              data-ui-button="secondary"
+              class="chat-action"
+              @click="messaging.refreshList"
+            >
               обновить состав
             </button>
           </div>
@@ -366,6 +494,7 @@ function confirmGroupAction() {
               :key="id"
             >
               <button
+                tabindex="-1"
                 class="person-row"
                 :data-member="id"
                 :disabled="page === 'transfer' && locked"
@@ -375,20 +504,43 @@ function confirmGroupAction() {
                     : show('person', id)
                 "
               >
+                <span
+                  v-if="waitingForName(id)"
+                  class="ui-skeleton avatar-skeleton"
+                  aria-hidden="true"
+                />
                 <ChatAvatar
+                  v-else
                   :name="label(id)"
                   :identity="id"
                   :src="avatarUrl(person(id)?.avatar_key, avatarBase)"
                 />
                 <span class="member-copy">
                   <strong
-                    ><ProfileName
+                    ><span
+                      v-if="waitingForName(id)"
+                      class="ui-skeleton name-skeleton"
+                      aria-hidden="true" />
+                    <ProfileName
+                      v-else
                       :name="label(id)"
                       :verified="person(id)?.is_verified"
                   /></strong>
                   <small v-if="person(id)?.username"
                     >@{{ person(id)?.username }}</small
                   >
+                  <small
+                    v-if="
+                      page === 'group' && presenceAvailable && id !== selfId
+                    "
+                    class="member-presence"
+                  >
+                    <PresenceLabel
+                      :activity="presenceActivities.get(id)"
+                      :pending="presencePending"
+                      :now="presenceClock"
+                    />
+                  </small>
                 </span>
                 <span v-if="id === owner" class="role-label">владелец</span>
                 <ChevronRight :size="16" class="row-arrow" />
@@ -401,6 +553,7 @@ function confirmGroupAction() {
           class="panel-actions"
         >
           <button
+            tabindex="-1"
             class="info-action danger"
             :disabled="locked"
             @click="askConfirmation({ type: 'leave' })"
@@ -411,13 +564,25 @@ function confirmGroupAction() {
       </template>
       <template v-else-if="page === 'person' && currentPerson">
         <div class="person-portrait">
+          <span
+            v-if="reading && !portraitProfile"
+            class="ui-skeleton avatar-skeleton"
+            aria-hidden="true"
+          />
           <ChatAvatar
+            v-else
             :name="profileName(portraitProfile, currentPerson)"
             :identity="currentPerson"
             :src="avatarUrl(portraitProfile?.avatar_key, avatarBase)"
           />
           <h3>
+            <span
+              v-if="reading && !portraitProfile"
+              class="ui-skeleton name-skeleton"
+              aria-hidden="true"
+            />
             <ProfileName
+              v-else
               :name="profileName(portraitProfile, currentPerson)"
               :verified="portraitProfile?.is_verified"
             />
@@ -425,14 +590,28 @@ function confirmGroupAction() {
           <p v-if="portraitProfile?.username" class="profile-username">
             @{{ portraitProfile.username }}
           </p>
+          <p v-if="dialog.kind === 'DIRECT'" class="portrait-presence">
+            <PresenceLabel
+              :activity="presenceActivities.get(currentPerson)"
+              :pending="presencePending"
+              :now="presenceClock"
+            />
+          </p>
         </div>
         <div class="profile-details">
-          <p v-if="reading" class="messaging-notice" role="status">
-            загружаем профиль…
+          <p v-if="reading" class="person-bio" role="status">
+            <span class="sr-only">загружаем профиль…</span>
+            <span class="ui-skeleton name-skeleton" aria-hidden="true" /><br />
+            <span class="ui-skeleton preview-skeleton" aria-hidden="true" />
           </p>
           <div v-if="readError">
             <p class="form-error" role="alert">{{ readError }}</p>
-            <button class="chat-action" @click="readAttempt++">
+            <button
+              tabindex="-1"
+              data-ui-button="secondary"
+              class="chat-action"
+              @click="readAttempt++"
+            >
               повторить
             </button>
           </div>
@@ -441,6 +620,8 @@ function confirmGroupAction() {
             <p>{{ selectedProfile.bio }}</p>
           </section>
           <button
+            tabindex="-1"
+            data-ui-button="primary"
             v-if="currentPerson !== selfId && groupChat"
             class="info-primary"
             :disabled="opening"
@@ -452,6 +633,12 @@ function confirmGroupAction() {
             {{ openError }}
           </p>
         </div>
+        <SharedContent
+          v-if="dialog.kind === 'DIRECT'"
+          :dialog-id="dialog.dialogId"
+          :messaging="messaging"
+          :viewport="body"
+        />
         <div
           v-if="
             groupChat &&
@@ -462,6 +649,7 @@ function confirmGroupAction() {
           class="panel-actions"
         >
           <button
+            tabindex="-1"
             v-if="canTransfer"
             class="info-action"
             :disabled="locked"
@@ -472,6 +660,7 @@ function confirmGroupAction() {
             <KeyRound :size="18" />передать владение
           </button>
           <button
+            tabindex="-1"
             class="info-action danger"
             :disabled="locked"
             @click="askConfirmation({ type: 'remove', userId: currentPerson })"
@@ -498,21 +687,73 @@ function confirmGroupAction() {
           <label class="field-label"
             >название группы<input
               v-model="nameInput"
+              data-ui-field="text"
+              :aria-invalid="tooLong"
+              :aria-describedby="
+                tooLong ? confirmationId + '-title-error' : undefined
+              "
               required
               :disabled="locked"
           /></label>
-          <p v-if="tooLong" class="form-error" role="alert">
+          <p
+            v-if="tooLong"
+            :id="confirmationId + '-title-error'"
+            class="ui-field-error"
+            role="alert"
+          >
             в названии может быть до {{ MAX_GROUP_TITLE_LENGTH }} символов.
           </p>
           <button
+            tabindex="-1"
+            data-ui-button="primary"
             class="info-primary"
             :disabled="locked || !normalized || tooLong || normalized === title"
           >
             сохранить
           </button>
         </form>
+        <div v-if="owner === selfId" class="panel-actions">
+          <input
+            ref="avatarPicker"
+            type="file"
+            tabindex="-1"
+            :accept="AVATAR_ACCEPT"
+            hidden
+            @change="selectGroupAvatar"
+          />
+          <button
+            tabindex="-1"
+            data-ui-button="secondary"
+            type="button"
+            class="info-action"
+            :disabled="locked"
+            @click="chooseGroupAvatar"
+          >
+            {{
+              detail?.avatarObjectId
+                ? "сменить фото группы"
+                : "добавить фото группы"
+            }}
+            <ChevronRight :size="16" class="row-arrow" aria-hidden="true" />
+          </button>
+          <button
+            v-if="detail?.avatarObjectId"
+            tabindex="-1"
+            data-ui-button="danger"
+            type="button"
+            class="info-action danger"
+            :disabled="locked"
+            @click="askConfirmation({ type: 'avatar', objectId: null })"
+          >
+            убрать фото группы
+          </button>
+          <p v-if="avatarError" class="form-error" role="alert">
+            {{ avatarError }}
+          </p>
+        </div>
         <div v-if="canTransfer" class="panel-actions">
           <button
+            tabindex="-1"
             class="info-action"
             :disabled="locked"
             @click="show('transfer')"
@@ -548,6 +789,12 @@ function confirmGroupAction() {
           ты потеряешь доступ к переписке в группе
           <strong>«{{ title }}»</strong>.
         </p>
+        <p
+          v-else-if="confirmation.type === 'avatar'"
+          :id="confirmationId + '-description'"
+        >
+          в списке чатов снова будут инициалы группы.
+        </p>
         <p v-else :id="confirmationId + '-description'">
           <strong>{{ label(confirmation.userId) }}</strong>
           {{
@@ -558,6 +805,8 @@ function confirmGroupAction() {
         </p>
         <div class="confirmation-actions">
           <button
+            tabindex="-1"
+            data-ui-button="secondary"
             type="button"
             class="chat-action"
             autofocus
@@ -566,6 +815,10 @@ function confirmGroupAction() {
             отмена
           </button>
           <button
+            tabindex="-1"
+            :data-ui-button="
+              confirmation.type === 'transfer' ? 'primary' : 'danger'
+            "
             type="button"
             class="chat-action"
             :class="
@@ -581,6 +834,14 @@ function confirmGroupAction() {
         </div>
       </template>
     </dialog>
+    <UploadConfirmation
+      v-if="avatarUpload"
+      :uploads="avatarUpload"
+      :commit="saveGroupAvatar"
+      :auth-failure="messaging.authFailure"
+      avatar
+      @close="avatarUpload = undefined"
+    />
   </aside>
 </template>
 
@@ -592,13 +853,12 @@ function confirmGroupAction() {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line);
   border-radius: var(--chat-island-radius);
   overflow: hidden;
   outline: none;
 }
 .info-toolbar {
-  min-height: 72px;
+  min-height: var(--chat-bar-height);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -614,10 +874,10 @@ function confirmGroupAction() {
 .info-icon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 50%;
   background: transparent;
   color: var(--muted);
 }
@@ -633,8 +893,8 @@ function confirmGroupAction() {
   padding-bottom: 24px;
 }
 .group-portrait {
-  margin: 16px 16px 0;
-  padding-bottom: 24px;
+  margin: 14px 16px 0;
+  padding-bottom: 18px;
 }
 .group-cover {
   height: clamp(110px, 10vw, 154px);
@@ -645,7 +905,7 @@ function confirmGroupAction() {
   );
   position: relative;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: var(--chat-bubble-radius);
   isolation: isolate;
 }
 .group-cover::before {
@@ -762,9 +1022,9 @@ function confirmGroupAction() {
   color: var(--ink);
 }
 .person-row {
-  min-height: 64px;
-  border-radius: 12px;
-  padding: 8px;
+  min-height: 56px;
+  border-radius: var(--chat-island-radius);
+  padding: 6px 8px;
 }
 .person-row:hover,
 .info-action:hover {
@@ -774,6 +1034,7 @@ function confirmGroupAction() {
   min-width: 0;
   flex: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .member-copy strong {
@@ -788,6 +1049,10 @@ function confirmGroupAction() {
   font-size: 12px;
   color: var(--muted);
 }
+.member-presence,
+.portrait-presence {
+  min-block-size: 1.25em;
+}
 .role-label {
   color: var(--violet-dark);
   font-size: 11px;
@@ -798,16 +1063,56 @@ function confirmGroupAction() {
 }
 .person-portrait {
   text-align: center;
-  padding: 32px 24px 24px;
-  background: var(--chat-soft);
+  padding: 26px 18px 22px;
+  margin: 4px 14px 0;
+  border-radius: 26px;
+  background:
+    radial-gradient(
+      ellipse at 50% 20%,
+      color-mix(in srgb, var(--violet-dark) 17%, transparent),
+      transparent 78%
+    ),
+    var(--chat-soft);
 }
-.person-portrait .chat-avatar {
-  --avatar-size: 88px;
+.person-portrait .chat-avatar,
+.person-portrait .avatar-skeleton {
+  --avatar-size: clamp(94px, 16dvh, 132px);
+  box-shadow: 0 0 0 4px var(--chat-surface);
   margin-bottom: 12px;
 }
 .person-portrait h3 :deep(.profile-name > span) {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.person-portrait:has(:deep(img.photo-ready)) {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  text-align: start;
+  min-height: clamp(245px, 38dvh, 360px);
+  --ink: #fff;
+  --muted: #f0efff;
+  text-shadow: 0 1px 5px #0f122970;
+}
+.person-portrait:has(:deep(img.photo-ready)) .chat-avatar {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: -2;
+}
+.person-portrait:has(:deep(img.photo-ready))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(transparent 27%, #10112d42 52%, #10112dd9);
 }
 .profile-details,
 .panel-form,
@@ -838,18 +1143,7 @@ function confirmGroupAction() {
   align-items: center;
   justify-content: center;
   width: 100%;
-  border-radius: 12px;
-  padding: 12px;
-  min-height: 44px;
-  border: 0;
   font-size: 14px;
-  font-weight: 600;
-  color: white;
-  background: var(--chat-accent-glass);
-  box-shadow: var(--chat-glass-edge);
-}
-.info-primary:hover:not(:disabled) {
-  background: var(--chat-primary-hover);
 }
 .info-pane button:disabled {
   opacity: 0.55;
@@ -866,8 +1160,8 @@ function confirmGroupAction() {
 }
 .info-action {
   min-height: 48px;
-  padding: 10px 8px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ui-control-radius);
   font-size: 14px;
 }
 .info-action .row-arrow {
@@ -889,8 +1183,11 @@ function confirmGroupAction() {
   margin-top: 8px;
 }
 @media (max-width: 780px) {
+  .info-pane {
+    --chat-glass-tint: 90%;
+  }
   .group-cover {
-    height: 128px;
+    height: 116px;
   }
   .info-toolbar {
     min-height: 60px;

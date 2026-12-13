@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="Value extends string">
-import { computed, ref, useId } from "vue";
+import { computed, useId } from "vue";
 
 const props = defineProps<{
   modelValue: Value;
@@ -11,7 +11,6 @@ const emit = defineEmits<{
   "update:modelValue": [value: Value, control: HTMLInputElement];
 }>();
 const name = useId();
-const pointerFocus = ref(false);
 const activeIndex = computed(() =>
   props.options.findIndex((option) => option.value === props.modelValue),
 );
@@ -20,14 +19,6 @@ function select(value: Value, event: Event) {
   if (event.currentTarget instanceof HTMLInputElement)
     emit("update:modelValue", value, event.currentTarget);
 }
-function clearPointerFocus(event: FocusEvent) {
-  const control = event.currentTarget as HTMLElement;
-  if (
-    !(event.relatedTarget instanceof Node) ||
-    !control.contains(event.relatedTarget)
-  )
-    pointerFocus.value = false;
-}
 </script>
 
 <template>
@@ -35,14 +26,10 @@ function clearPointerFocus(event: FocusEvent) {
     class="segmented-control"
     role="radiogroup"
     :aria-label="label"
-    :data-pointer-focus="pointerFocus ? '' : undefined"
     :style="{
       '--segment-count': options.length,
       '--segment-index': activeIndex,
     }"
-    @pointerdown="pointerFocus = true"
-    @keydown="pointerFocus = false"
-    @focusout="clearPointerFocus"
   >
     <span
       v-if="activeIndex >= 0"
@@ -55,6 +42,7 @@ function clearPointerFocus(event: FocusEvent) {
       class="segmented-option"
     >
       <input
+        tabindex="-1"
         type="radio"
         :name="name"
         :value="option.value"
@@ -70,7 +58,7 @@ function clearPointerFocus(event: FocusEvent) {
 <style scoped>
 .segmented-control {
   --segment-inset: 4px;
-  --segment-radius: var(--chat-island-radius);
+  --segment-radius: 22px;
   position: relative;
   isolation: isolate;
   display: grid;
@@ -78,7 +66,8 @@ function clearPointerFocus(event: FocusEvent) {
   grid-auto-columns: minmax(0, 1fr);
   padding: var(--segment-inset);
   border-radius: calc(var(--segment-radius) + var(--segment-inset));
-  background: var(--chat-field);
+  background: var(--chat-glass-sheen), var(--chat-field);
+  box-shadow: var(--chat-glass-rim);
 }
 .segmented-selection {
   position: absolute;
@@ -98,7 +87,7 @@ function clearPointerFocus(event: FocusEvent) {
   position: relative;
   display: grid;
   place-items: center;
-  min-block-size: var(--segment-hit-size, 44px);
+  min-block-size: 44px;
   min-inline-size: 0;
   padding: 4px;
   border-radius: var(--segment-radius);
@@ -117,11 +106,6 @@ function clearPointerFocus(event: FocusEvent) {
   cursor: not-allowed;
   opacity: 0.6;
 }
-.segmented-control:not([data-pointer-focus])
-  .segmented-option:has(input:focus-visible) {
-  outline: 2px solid var(--violet-dark);
-  outline-offset: -2px;
-}
 .segmented-option input {
   position: absolute;
   inset: 0;
@@ -136,14 +120,6 @@ function clearPointerFocus(event: FocusEvent) {
 @media (hover: hover) and (pointer: fine) {
   .segmented-option:hover {
     color: var(--ink);
-  }
-}
-@media (pointer: coarse) {
-  .segmented-selection {
-    background: var(--chat-surface);
-    box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 }
 </style>

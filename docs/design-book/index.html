@@ -1,0 +1,997 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>дизайн-бук · андрюха</title>
+    <link rel="icon" href="../../public/art/fox-icon.png" />
+    <link rel="stylesheet" href="book.css" />
+    <link rel="stylesheet" href="../../src/ui/controls.css" />
+    <link rel="stylesheet" href="../../src/ui/chat-bubbles.css" />
+    <link rel="stylesheet" href="../../src/ui/presence.css" />
+    <link rel="stylesheet" href="../../src/ui/loading.css" />
+    <script defer src="inventory.js"></script>
+    <script defer src="book.js"></script>
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="spine">
+        <div class="wordmark">андрюха<span>.</span></div>
+        <nav aria-label="разделы дизайн-бука">
+          <a tabindex="-1" href="#samples">поля и кнопки</a>
+          <a tabindex="-1" href="#photos">фото, видео и альбомы</a>
+          <a tabindex="-1" href="#motion">движение</a>
+          <a tabindex="-1" href="#atlas">атлас интерфейса</a>
+          <a tabindex="-1" href="#tokens">шрифт, цвет и иконки</a>
+          <a tabindex="-1" href="#registry">реестр элементов</a>
+          <a tabindex="-1" href="#rules">архитектура и правила</a>
+        </nav>
+        <div class="revision">
+          12 декабря 2026<br />архив экранов · <code>ed65a41</code>
+        </div>
+      </aside>
+      <main id="content" tabindex="-1">
+        <section id="samples" class="chapter" aria-labelledby="sample-title">
+          <h1 id="sample-title">дизайн-бук</h1>
+          <p class="intro">
+            Поля, кнопки и окна Андрюхи. Попробуй элементы мессенджера в обеих
+            темах. Атлас сохраняет исходные экраны для сравнения.
+          </p>
+          <div class="section-head">
+            <h2>поля и кнопки</h2>
+            <fieldset class="theme-switch">
+              <legend class="sr">тема образцов</legend>
+              <label
+                ><input
+                  tabindex="-1"
+                  type="radio"
+                  name="theme"
+                  value="light"
+                  checked
+                /><span>светлая</span></label
+              >
+              <label
+                ><input
+                  tabindex="-1"
+                  type="radio"
+                  name="theme"
+                  value="dark"
+                /><span>тёмная</span></label
+              >
+            </fieldset>
+          </div>
+          <div class="comparison product" data-theme="light">
+            <figure class="specimen">
+              <figcaption>редактирование профиля</figcaption>
+              <form
+                class="sample-form glass-surface"
+                id="sample-form"
+                novalidate
+              >
+                <label class="product-label" for="sample-name">имя</label>
+                <input
+                  tabindex="-1"
+                  data-ui-field="text"
+                  class="glass-field"
+                  id="sample-name"
+                  value="Алекс Минин"
+                  maxlength="64"
+                  required
+                  aria-describedby="sample-error"
+                />
+                <span id="sample-error" class="field-error" aria-live="polite">
+                  <span class="error-symbol" aria-hidden="true">!</span
+                  ><span id="sample-error-text"></span>
+                </span>
+                <button
+                  tabindex="-1"
+                  data-ui-button="primary"
+                  class="product-button primary"
+                  id="sample-save"
+                  type="submit"
+                >
+                  сохранить
+                </button>
+                <span
+                  id="sample-status"
+                  class="product-status"
+                  role="status"
+                ></span>
+              </form>
+            </figure>
+            <div class="sample-settings">
+              <div class="sample-toolbar">
+                <label for="scenario">состояние образца</label>
+                <select tabindex="-1" id="scenario">
+                  <option value="ready">обычное</option>
+                  <option value="invalid">ошибка</option>
+                  <option value="busy">сохранение</option>
+                  <option value="disabled">недоступно</option>
+                </select>
+              </div>
+              <p class="note">
+                Клик ставит каретку в поле. Стекло сохраняет обычный вид. При
+                ошибке стекло приобретает розовый оттенок, а под полем
+                появляется знак с подсказкой.
+              </p>
+            </div>
+          </div>
+
+          <h2>варианты для экранов</h2>
+          <div class="variant-grid product" data-theme="light">
+            <div>
+              <h3>поиск</h3>
+              <label data-ui-field="search" class="glass-field search-sample"
+                ><span data-picto="Search"></span
+                ><input
+                  tabindex="-1"
+                  id="sample-search"
+                  type="search"
+                  aria-label="поиск по чатам"
+                  placeholder="поиск по чатам"
+              /></label>
+              <div
+                class="sample-results"
+                aria-live="polite"
+                id="sample-results"
+              >
+                Лена Сомова
+              </div>
+            </div>
+            <div>
+              <h3><label for="sample-bio">о себе</label></h3>
+              <textarea
+                tabindex="-1"
+                data-ui-field="multiline"
+                class="glass-field"
+                id="sample-bio"
+                rows="2"
+                maxlength="255"
+              >
+Собираю иллюстрации для чата.</textarea>
+            </div>
+            <div>
+              <h3>действия</h3>
+              <div class="button-set">
+                <button
+                  tabindex="-1"
+                  type="button"
+                  data-ui-button="secondary"
+                  class="product-button secondary"
+                  data-demo="копировать"
+                >
+                  копировать
+                </button>
+                <button
+                  tabindex="-1"
+                  type="button"
+                  data-ui-button="danger"
+                  class="product-button danger"
+                  data-demo="удалить"
+                >
+                  удалить
+                </button>
+                <button
+                  tabindex="-1"
+                  type="button"
+                  data-ui-button="icon"
+                  class="product-button icon-only secondary"
+                  data-demo="редактировать"
+                  aria-label="редактировать"
+                >
+                  <span data-picto="Pencil"></span>
+                </button>
+              </div>
+              <span
+                class="product-status"
+                id="demo-status"
+                role="status"
+              ></span>
+            </div>
+            <div>
+              <h3>тип чата</h3>
+              <fieldset class="product-segments">
+                <legend class="sr">тип чата в образце</legend>
+                <label
+                  ><input tabindex="-1" type="radio" name="kind" checked /><span
+                    >личный чат</span
+                  ></label
+                >
+                <label
+                  ><input tabindex="-1" type="radio" name="kind" /><span
+                    >группа</span
+                  ></label
+                >
+              </fieldset>
+            </div>
+          </div>
+          <p class="note">
+            Образец работает локально. Материал взят у
+            <code>SegmentedControl</code>. Его действующая версия для темы и для
+            типа чата есть в атласе.
+          </p>
+          <h2 id="typing-indicator">индикатор набора</h2>
+          <figure class="typing-preview product" data-theme="light">
+            <figcaption>набор в списке чатов и в группе</figcaption>
+            <div class="typing-example-chat">
+              <span class="sample-avatar" aria-hidden="true"
+                >с<span class="avatar-online-dot"></span
+              ></span>
+              <div>
+                <strong>София</strong
+                ><small class="typing-list-label"
+                  >пишет<span class="typing-list-dots" aria-hidden="true"
+                    >...</span
+                  ></small
+                >
+              </div>
+            </div>
+            <div class="typing-preview-slot">
+              <div
+                id="typing-preview-drop"
+                class="typing-bubble-row"
+                role="img"
+                aria-label="участники набирают сообщение"
+              >
+                <div class="message-bubble typing-bubble">
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                </div>
+                <span class="typing-avatars" aria-hidden="true">
+                  <span class="chat-avatar typing-avatar sample-avatar">а</span>
+                  <span class="chat-avatar typing-avatar sample-avatar">м</span>
+                  <span class="chat-avatar typing-avatar sample-avatar">с</span>
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="play-sample"
+              id="toggle-typing"
+              tabindex="-1"
+              aria-controls="typing-preview-drop"
+              aria-pressed="true"
+            >
+              набор в группе
+            </button>
+          </figure>
+          <p>
+            В списке личных чатов «пишет» заменяет превью сообщения. Текст и
+            точки используют <code>--violet-dark</code> из палитры темы. Точки
+            идут от одной до трёх по кругу, ширина подписи остаётся постоянной.
+          </p>
+          <p>
+            В переписке капля расширяется с небольшим отскоком и сжимается при
+            исчезновении. Диаметр каждой точки в раскрытой капле составляет 8
+            px. В группе рядом плавно появляются до трёх аватаров. Аватары
+            перекрываются на 6 px. При уменьшении движения капля и аватары
+            сменяются мгновенно, а точки остаются на месте. Общие стили
+            находятся в <code>src/ui/chat-bubbles.css</code>.
+          </p>
+          <h2 id="presence-indicator">присутствие в чатах</h2>
+          <div class="loading-row" aria-hidden="true">
+            <span class="ui-skeleton avatar-skeleton"></span>
+            <span class="loading-copy">
+              <span class="ui-skeleton name-skeleton"></span>
+              <span class="ui-skeleton presence-skeleton"></span>
+            </span>
+          </div>
+          <p>
+            Пока загружаются имя и статус, их место занимают скелетоны.
+            Ник остаётся в профиле. При обновлении видимые данные остаются на месте.
+            С уменьшенным движением скелетоны статичны.
+          </p>
+          <div class="comparison product presence-examples" data-theme="light">
+            <figure class="specimen">
+              <figcaption>шапка личного чата</figcaption>
+              <div class="presence-example">
+                <strong>София</strong>
+                <small class="presence-label" data-online>в сети</small>
+              </div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>участники группы</figcaption>
+              <div class="presence-example">
+                <strong>Антон</strong>
+                <small>@anton</small>
+                <small class="presence-label">в сети 5 минут назад</small>
+              </div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>профиль собеседника</figcaption>
+              <div class="presence-example">
+                <strong>Миша</strong>
+                <small>@misha</small>
+                <small class="presence-label">не в сети</small>
+              </div>
+            </figure>
+          </div>
+          <p>
+            У аватара в видимой строке личного чата зелёная точка обозначает
+            активное подключение. После отключения в шапке и профиле
+            показывается последнее известное время. Если шлюз подтвердил офлайн,
+            а время неизвестно, показывается «не в сети». До получения статуса
+            подпись активности скрыта.
+          </p>
+          <p class="note">
+            Шапка и карточка собеседника используют одну подписку. В группе
+            показан снимок видимых строк. Когда срок отметки «в сети» истекает,
+            она исчезает до следующего снимка. Оформление задано в
+            <code>src/ui/presence.css</code>.
+          </p>
+        </section>
+
+        <section id="photos" class="chapter" aria-labelledby="photos-title">
+          <h1 id="photos-title">фото, видео и альбомы</h1>
+          <p class="intro">
+            В одном сообщении помещается до десяти фото и видео. Порядок
+            сохраняется, а раскладка зависит от пропорций кадров. Белая рамка на
+            тестовых фото отмечает границы исходного кадра.
+          </p>
+          <div class="section-head album-toolbar">
+            <div
+              class="filter-row"
+              id="album-filter"
+              role="group"
+              aria-label="примеры раскладки"
+            ></div>
+            <fieldset class="theme-switch" id="album-screen">
+              <legend class="sr">ширина экрана в примерах</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="album-screen"
+                  value="390"
+                  tabindex="-1"
+                  checked
+                />
+                <span>телефон</span>
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="album-screen"
+                  value="1920"
+                  tabindex="-1"
+                />
+                <span>компьютер</span>
+              </label>
+            </fieldset>
+          </div>
+          <p class="note" id="album-status" role="status"></p>
+          <div id="album-samples"></div>
+          <h2>правила сообщения</h2>
+          <dl class="rule-list">
+            <div>
+              <dt>размер фото</dt>
+              <dd>
+                Одиночный снимок виден целиком. Его ширина задаёт ширину
+                сообщения. Если над снимком указано имя автора, вокруг фото
+                остаётся 6 px. На большом экране пределы снимка составляют
+                700 × 432 px. На телефоне учитываются ширина чата и высота экрана.
+              </dd>
+            </div>
+            <div>
+              <dt>видео</dt>
+              <dd>
+                Одиночный ролик сохраняет пропорции кадра и занимает до
+                480 × 432 px. В чате он проигрывается без звука. Слева вверху
+                видно, сколько времени осталось. Если автозапуск отключён,
+                по центру видна кнопка воспроизведения. Нажатие открывает
+                плеер со звуком.
+              </dd>
+            </div>
+            <div>
+              <dt>плеер</dt>
+              <dd>
+                На полупрозрачной панели внизу кадра полоса перемотки
+                расположена над кнопками. Слева находятся воспроизведение,
+                звук и время, справа — скорость, «картинка в картинке» и
+                полный экран, если браузер их поддерживает. При просмотре
+                панель скрывается. Касание кадра или движение мыши возвращает её.
+              </dd>
+            </div>
+            <div>
+              <dt>альбом</dt>
+              <dd>
+                Внутри мозаики между кадрами остаётся 2 px. Углы скругляются по
+                внешнему контуру сообщения. Миниатюра заполняет ячейку, поэтому
+                часть кадра может оказаться за её краем.
+              </dd>
+            </div>
+            <div>
+              <dt>подпись и время</dt>
+              <dd>
+                Без подписи время и отметка доставки лежат поверх кадра в
+                правом нижнем углу. При наличии подписи они занимают свободное
+                место в конце текста или переходят на новую строку.
+              </dd>
+            </div>
+            <div>
+              <dt>отправка как файл</dt>
+              <dd>
+                По умолчанию фото сжимается. Режим «отправить как файл»
+                сохраняет оригинал фото или видео и показывает его имя и размер
+                отдельной строкой. Файл между кадрами разделяет их на две группы.
+              </dd>
+            </div>
+            <div>
+              <dt>просмотр</dt>
+              <dd>
+                Фото или видео плавно разворачивается из миниатюры в полный кадр.
+                При закрытии кадр возвращается в свою ячейку, даже если
+                пользователь пролистал альбом. При системной настройке
+                уменьшения движения переход отключён. Имя и кнопка
+                скачивания находятся сверху. Стрелки переключают фото и видео.
+                Свайп вбок переключает кадры, вниз — закрывает просмотр.
+                Жесты на панели плеера управляют только видео.
+              </dd>
+            </div>
+          </dl>
+          <p class="note">
+            Раскладку рассчитывает <code>src/messaging/photoLayout.ts</code>.
+            <code>src/components/PhotoAlbum.vue</code> отвечает за альбом,
+            <code>src/components/MessageText.vue</code> — за карточки ссылок.
+            Оба открывают фото и видео в <code>src/components/MediaViewer.vue</code>.
+            В альбоме можно скачать оригинал, а в карточке — открыть источник.
+            За видео в ленте отвечает <code>src/components/VideoPreview.vue</code>,
+            за управление плеером — <code>src/components/VideoPlayer.vue</code>.
+            Переход описан в <code>src/ui/mediaTransition.ts</code>.
+          </p>
+        </section>
+
+        <section id="motion" class="chapter" aria-labelledby="motion-title">
+          <h1 id="motion-title">движение</h1>
+          <div class="motion-examples">
+            <figure>
+              <figcaption><h2>из личного чата в группу</h2></figcaption>
+              <img
+                id="motion-dialog"
+                src="images/motion-start.webp"
+                alt="Окно нового чата и переключатель типа чата"
+                loading="lazy"
+              /><button tabindex="-1" type="button" id="play-motion">
+                показать переход
+              </button>
+            </figure>
+            <figure>
+              <figcaption><h2>ошибка в тёмной теме</h2></figcaption>
+              <img
+                src="images/live-dark-error.webp"
+                alt="Незаполненное название группы на красноватом стекле. Под полем видна подсказка."
+                loading="lazy"
+              />
+            </figure>
+          </div>
+          <p>
+            Окно меняет высоту за 320 мс. На 78% перехода край проходит конечную
+            точку на 4 px и возвращается. Содержимое слегка смещается и набирает
+            непрозрачность. Обратное переключение использует ту же кривую.
+          </p>
+          <p>
+            Ползунок переключателя движется 320 мс. Открытие окна снизу на
+            телефоне занимает 360 мс. При системной настройке уменьшенного
+            движения окно сразу принимает нужную высоту.
+          </p>
+          <p>
+            <a tabindex="-1" href="#typing-indicator">индикатор набора</a>
+          </p>
+        </section>
+
+        <section id="atlas" class="chapter" aria-labelledby="atlas-title">
+          <h1 id="atlas-title">атлас интерфейса</h1>
+          <p class="intro">
+            49 снимков Vue-клиента до стандартизации, с демонстрационными
+            данными. Открой снимок, чтобы рассмотреть элементы в исходном
+            размере. Актуальные
+            <a tabindex="-1" href="#photos">фото, видео и альбомы</a>
+            собраны отдельно.
+          </p>
+          <div
+            class="filter-row"
+            id="atlas-filter"
+            role="group"
+            aria-label="фильтр снимков"
+          ></div>
+          <div class="gallery" id="gallery"></div>
+          <details class="archived-reference product" data-theme="light">
+            <summary tabindex="-1">поле и кнопка до внедрения</summary>
+            <figure class="specimen">
+              <figcaption>
+                до внедрения <small>снимок профиля после клика</small>
+              </figcaption>
+              <div class="reference-surface">
+                <img
+                  id="reference-field"
+                  src="images/reference-light-field.webp"
+                  alt="Поле имени после клика с сиреневой обводкой"
+                />
+                <img
+                  id="reference-button"
+                  src="images/reference-light-button.webp"
+                  alt="Кнопка сохранить до внедрения в профиле"
+                />
+              </div>
+            </figure>
+          </details>
+        </section>
+
+        <section id="tokens" class="chapter" aria-labelledby="tokens-title">
+          <h1 id="tokens-title">шрифт, цвет и иконки</h1>
+          <h2>Onest</h2>
+          <div class="type-specimen">
+            Андрюха на связи<span>Аа Бб Вв &nbsp; 0123456789</span>
+          </div>
+          <p>
+            У клиента четыре локальных файла Onest. Regular обслуживает 400,
+            Medium диапазон 500–600, Bold вес 700, ExtraBold диапазон 800–900. В
+            CSS встречается и 650 без отдельного файла шрифта.
+          </p>
+          <h3>предлагаемая шкала приложения</h3>
+          <div class="type-rows">
+            <div>
+              <span class="type-title">чаты</span><code>24 / 30 · 700</code>
+            </div>
+            <div>
+              <span class="type-heading">новый чат</span
+              ><code>20 / 26 · 700</code>
+            </div>
+            <div>
+              <span class="type-body">Увидимся в субботу?</span
+              ><code>16 / 24 · 400</code>
+            </div>
+            <div>
+              <span class="type-action">сохранить</span
+              ><code>14 / 20 · 600</code>
+            </div>
+            <div>
+              <span class="type-meta">11:35</span><code>12 / 16 · 500</code>
+            </div>
+          </div>
+          <p class="note">
+            Запись указывает кегль и высоту строки в пикселях, затем вес. Поля
+            на телефоне используют 16 px. Крупные заголовки лендинга сохраняют
+            отдельную шкалу. Сканирование прямых объявлений
+            <code>font-size: Npx</code> уже даёт 23 размера от 10 до 59 px,
+            сверх них есть адаптивные значения.
+          </p>
+          <h2>цвета темы</h2>
+          <p>
+            Действующие значения из <code>src/styles.css</code>. Для
+            полупрозрачных заливок образец показывает цвет поверх поверхности
+            своей темы.
+          </p>
+          <div id="palette" class="palette"></div>
+          <h2>материал и размеры</h2>
+          <dl class="rule-list">
+            <div>
+              <dt>поле</dt>
+              <dd>
+                Высота поля 48 px, радиус 24 px, отступ текста 16 px. Поле
+                для нескольких строк занимает от 96 px. Размеры скруглений
+                одинаковы на телефоне и компьютере.
+              </dd>
+            </div>
+            <div>
+              <dt>кнопка</dt>
+              <dd>
+                Основная и вторичная высотой 48 px. Иконка в области 44 × 44 px.
+                Действие с риском использует цвет опасности и глагол,
+                описывающий результат.
+              </dd>
+            </div>
+            <div>
+              <dt>ошибка поля</dt>
+              <dd>
+                Тонировать стекло цветом опасности, под полем поставить знак и
+                написать, что исправить. Связать подсказку с полем через
+                <code>aria-describedby</code>, выставить
+                <code>aria-invalid</code>. При ошибке отправки формы сохранить
+                введённое значение.
+              </dd>
+            </div>
+            <div>
+              <dt>мягкий контур</dt>
+              <dd>
+                Выбранный чат выделяет капсула высотой 67 px, на экранах от
+                1100 px — 70 px. Все аватары круглые. Значок
+                <span data-picto="UsersRound"></span> перед названием отличает
+                группу от личного чата. Шапка и поле сообщения скруглены на
+                32 px. Скрепка и круглая кнопка отправки остаются внутри поля.
+                Меню вложений открывается при наведении мыши на скрепку или
+                при касании. Нижний край меню расположен на 12 px выше верхнего
+                края поля ввода.
+              </dd>
+            </div>
+            <div>
+              <dt>сообщения</dt>
+              <dd>
+                Внешний радиус 20 px. В серии сообщений одного автора соседние
+                углы с его стороны скруглены на 8 px. Последнее сообщение серии
+                заканчивается скруглённым хвостиком 7 × 12 px. У исходящих он
+                справа, у входящих слева. Время и статус занимают
+                конец строки или переносятся вместе, если места мало.
+              </dd>
+            </div>
+            <div>
+              <dt>стекло</dt>
+              <dd>
+                Панели, шапка и поле сообщения используют общий блик и тонкие
+                боковые отражения. Стекло шапки и поля размывает фон на 9 px,
+                панели — на 18 px. При уменьшении прозрачности фон сплошной.
+                Основная кнопка сохраняет сиреневую заливку.
+              </dd>
+            </div>
+            <div>
+              <dt>окно</dt>
+              <dd>
+                Предлагаемые максимальные ширины 380 px для подтверждения и 480
+                px для формы. Радиус 28 px, поля окна 24 px. Длинное содержимое
+                прокручивается. У профиля и подтверждений сплошная подложка,
+                у нового чата — полупрозрачная. Фон страницы затемнён.
+              </dd>
+            </div>
+            <div>
+              <dt>движение</dt>
+              <dd>
+                Все существующие анимации обязательны, в том числе мобильные
+                варианты и режим уменьшенного движения. При стандартизации
+                допустимы только дополнения. Для новой подсветки ошибки в
+                образце используется переход цвета 120 мс. Тайминги существующих
+                эффектов зафиксированы в разделе «движение».
+              </dd>
+            </div>
+          </dl>
+          <h2>иконки</h2>
+          <p>
+            Значки Lucide и отдельный самолётик отправки. Галочка
+            подтверждения привязана к профилю, квитанции у сообщения различают
+            отправку, доставку и прочтение.
+          </p>
+          <div class="icons" id="icon-grid"></div>
+        </section>
+
+        <section id="registry" class="chapter" aria-labelledby="registry-title">
+          <h1 id="registry-title">реестр элементов</h1>
+          <p class="intro">
+            Номера строк исходных элементов относятся к версии ed65a41. Один
+            шаблон строки списка может создать много кнопок на экране.
+          </p>
+          <div class="registry-tools">
+            <label
+              >поиск по реестру<input
+                tabindex="-1"
+                type="search"
+                id="inventory-search"
+                placeholder="например, название группы"
+            /></label>
+            <label
+              >назначение<select tabindex="-1" id="inventory-kind">
+                <option value="">все элементы</option>
+              </select></label
+            >
+          </div>
+          <p id="inventory-total" class="note" role="status"></p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>что делает</th>
+                  <th>семейство</th>
+                  <th>место в шаблоне</th>
+                </tr>
+              </thead>
+              <tbody id="inventory-body"></tbody>
+            </table>
+          </div>
+          <p class="note">
+            Ссылка у строки открывает снимок соответствующего экрана или
+            семейства. Условные ветки внутри одного объявления учитываются один
+            раз. В эту опись входят кнопки, поля, ссылки, модальные окна и
+            шапка, принимающая роль кнопки. Панель, меню, аватары, статусы и
+            другие составные элементы вынесены также в атлас.
+          </p>
+          <h2>переиспользование компонентов</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>компонент</th>
+                  <th>места</th>
+                  <th>владелец шаблона</th>
+                </tr>
+              </thead>
+              <tbody id="uses-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="rules" class="chapter" aria-labelledby="rules-title">
+          <h1 id="rules-title">архитектура и правила</h1>
+          <h2>что показал аудит исходной версии</h2>
+          <dl class="rule-list">
+            <div>
+              <dt>основа уже есть</dt>
+              <dd>
+                Vue Router загружает страницы по маршрутам. HTTP, состояние
+                переписки, realtime, поиск в избранном и настройки темы вынесены
+                в отдельные модули. <code>ChatAvatar</code> встречается в 13
+                местах, <code>ProfileName</code> в 7,
+                <code>SegmentedControl</code> в 2.
+              </dd>
+            </div>
+            <div>
+              <dt>страница управляет деталями</dt>
+              <dd>
+                В <code>pages/Messenger.vue</code> 2 868 строк. Страница
+                одновременно управляет навигацией, фокусом окон, меню, правкой
+                сообщений и профилем. В
+                <code>components/ChatInfoPanel.vue:48</code> панель принимает
+                полный тип сессии. При выделении окна ему достаточно нужных
+                данных и событий.
+              </dd>
+            </div>
+            <div>
+              <dt>повторяется оформление</dt>
+              <dd>
+                В <code>styles.css</code> 3 225 строк. Правила кнопок и полей
+                живут также в локальных стилях. Одно основное действие оформляют
+                <code>.form-submit</code>, <code>.start-group</code> и
+                <code>.info-primary</code>. Высота у этих трёх кнопок 58, 46 и
+                44 px соответственно по базовым правилам.
+              </dd>
+            </div>
+            <div>
+              <dt>фокус расходится</dt>
+              <dd>
+                Клик по имени в профиле даёт контур 2 px. Поиск по чатам обводит
+                контейнер, композер меняет край на сиреневый. В поиске участника
+                Tab переводит фокус в поле, но ни у него, ни у его контейнера не
+                появляется видимого индикатора. См.
+                <code>styles.css:1296, 2218, 2409, 2457</code>.
+              </dd>
+            </div>
+            <div>
+              <dt>окна расходятся</dt>
+              <dd>
+                Пять объявлений <code>dialog</code> и профиль как
+                <code>section[role=dialog]</code>. Создание чата, поиск и
+                профиль задают собственные кнопки закрытия. Боковая панель
+                группы имеет пять внутренних представлений. Меню у сообщения
+                использует <code>role=menu</code>.
+              </dd>
+            </div>
+            <div>
+              <dt>одиночные компоненты</dt>
+              <dd>
+                Все 10 компонентов из <code>src/components</code> используются.
+                Шесть имеют по одному месту вызова. История, панель группы,
+                диалог создания, поиск в избранном, поиск участника и игра
+                решают самостоятельные задачи. Унификации требуют прежде всего
+                находящиеся внутри них поля, кнопки и оболочки.
+              </dd>
+            </div>
+          </dl>
+          <h2>дизайн-код</h2>
+          <p>
+            Для нового экрана автор выбирает элемент из реестра. Доменный экран
+            владеет текстом, данными и пользовательским действием. Вид,
+            состояния и клавиатурное поведение принадлежат общему компоненту.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>семейство</th>
+                  <th>допустимое применение</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>data-ui-field</code></td>
+                  <td>
+                    Текст, почта, пароль, многострочный текст и поиск. Защищает
+                    подпись, описание ошибки, ограничения ввода, autocomplete и
+                    выделение введённого текста. У поиска есть место под иконку
+                    и очистку.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>data-ui-button</code></td>
+                  <td>
+                    Варианты primary, secondary и danger для основного,
+                    вторичного и опасного действия. Разрешены текст и иконка с
+                    текстом. Для навигации сохраняется семантика ссылки. В
+                    ожидании сохраняются ширина и имя действия.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>data-ui-button="icon"</code></td>
+                  <td>
+                    Закрыть, назад, поиск, изменить, прикрепить, скачать,
+                    отправить и прокрутить. Имя для скринридера обязательно.
+                    Макет управляет положением кнопки.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>SegmentedControl</code></td>
+                  <td>
+                    Один выбранный вариант, общая подпись группы, выбор
+                    стрелками. Использовать текущий компонент для типа чата и
+                    темы.
+                  </td>
+                </tr>
+                <tr>
+                  <td>общая оболочка окна · запланирована</td>
+                  <td>
+                    Форма, подтверждение и список. Общие заголовок, фон,
+                    прокрутка, Escape и возврат фокуса инициатору. Переписка
+                    задаёт действие и первоначальный фокус. Для подтверждения
+                    удаления исходный фокус у отмены.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>ChatAvatar</code>, <code>ProfileName</code></td>
+                  <td>
+                    Фото, инициалы, группа, избранное и подтверждение профиля.
+                    Использовать существующие реализации. Имена людей и текст
+                    сообщений сохраняют авторский регистр.
+                  </td>
+                </tr>
+                <tr>
+                  <td>строка, меню, уведомление</td>
+                  <td>
+                    Отдельные образцы для выбора чата, выбора участника, пункта
+                    меню, пустого списка, ожидания, ошибки и повтора. Квитанции
+                    остаются частью сообщения. Опасное действие называет
+                    последствие.
+                  </td>
+                </tr>
+                <tr>
+                  <td>составные элементы</td>
+                  <td>
+                    Композер объединяет поле, правку, выбор вложений, ошибку и
+                    отправку. Выбор из меню, перетаскивание и вставка из буфера
+                    открывают одно окно подтверждения с превью и подписью.
+                    Повторная вставка добавляет файлы и сохраняет подпись.
+                    Режим отправки задаёт
+                    SegmentedControl. Фото показывает результат сжатия. При
+                    отправке как файл сохраняется оригинал. В чате кольцо вокруг
+                    отмены показывает ход сжатия видео или передачи байтов.
+                    Ошибка и повтор остаются у сообщения. В разделе
+                    <a tabindex="-1" href="#photos">фото, видео и альбомы</a>
+                    показаны раскладки, подписи и положение времени. Фото группы
+                    использует то же окно подтверждения.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">
+            Поля и кнопки используют нативные HTML-элементы. Материал и размеры
+            заданы в <code>src/ui/controls.css</code>. Варианты полей — text,
+            multiline, search и composer. Tab и Shift+Tab переходят между полями
+            ввода, по фокусу виден курсор. Автоматическое выделение текста
+            снимается, клавиатурное выделение вручную доступно. Кнопки сохраняют
+            свои правила навигации.
+          </p>
+          <h2>как вводить изменения</h2>
+          <ol class="steps">
+            <li>
+              <strong>Поля внедрены.</strong> Все 14 текстовых полей и обе формы
+              ввода сообщения используют общий материал или составной контрол.
+            </li>
+            <li>
+              <strong>Кнопки внедрены частично.</strong> Основные действия,
+              подтверждения и кнопки-иконки в мессенджере постепенно замещают
+              локальное оформление. Особые действия внутри истории и игр учтены
+              в описи.
+            </li>
+            <li>
+              <strong>Следующий этап — окна.</strong> Свести повторяющиеся части
+              профиля, нового чата, поиска и подтверждений. Для каждого окна
+              сохранить начальный фокус, Escape, прокрутку, мобильную анимацию и
+              возврат к кнопке открытия.
+            </li>
+            <li>
+              <strong>Шрифт и интервалы.</strong> Вводить предложенную шкалу по
+              одному экрану, сверяя переносы текста на телефоне.
+            </li>
+          </ol>
+          <p>
+            Для нового визуального варианта укажите в реестре назначение и
+            добавьте живой образец для обеих тем с поддержкой клавиатуры. После
+            согласования меняется общий компонент и его проверка. Страничный CSS
+            отвечает за расположение.
+          </p>
+          <p class="note">
+            Команда <code>npm run check:design</code> запускается также перед
+            <code>npm test</code>. Она разрешает повторное использование
+            зарегистрированных полей и кнопок, проверяет старые исключения и
+            компоненты, обнаруживает пропавшие декларации движения. Просмотр
+            через клавиатуру и браузерная проверка движения дополняют
+            статическую проверку.
+          </p>
+          <h2>проверка unslop-ui</h2>
+          <p>
+            Вердикт по тексту и декору — точечные правки. Счётчик по
+            <code>src</code> дал четыре кандидата. Замечания к подписям лендинга
+            сохранены для его следующей редакции.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>правило</th>
+                  <th>до / после</th>
+                  <th>разбор</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>U2 · декоративный номер</td>
+                  <td>1 / 1</td>
+                  <td>
+                    <code>messaging/http.ts:256</code> форматирует байты UUID.
+                    Строка не попадает в интерфейс.
+                  </td>
+                </tr>
+                <tr>
+                  <td>U6 · цепочка статусов</td>
+                  <td>1 / 1</td>
+                  <td>
+                    <code>Landing.vue:669</code> показывает три разных
+                    результата игры. Счётчики связаны с действиями игрока.
+                  </td>
+                </tr>
+                <tr>
+                  <td>U15 · декор графика</td>
+                  <td>1 / 1</td>
+                  <td>
+                    <code>DialogueSwipeGame.vue:294</code> задаёт тень
+                    иллюстрации лиса. Графика данных на экране нет.
+                  </td>
+                </tr>
+                <tr>
+                  <td>unslop 13 · тире</td>
+                  <td>1 / 1</td>
+                  <td>
+                    <code>Landing.vue:626</code> содержит факультативную подпись
+                    о контексте мема. Кандидат на удаление целиком при
+                    редактировании лендинга.
+                  </td>
+                </tr>
+                <tr>
+                  <td>U3 · повтор под результатом</td>
+                  <td>1 / 1 вручную</td>
+                  <td>
+                    <code>DialogueSwipeGame.vue:240</code> повторяет пояснение о
+                    вымышленных диалогах. Для финала достаточно счёта и действия
+                    «сыграть ещё раз».
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">
+            Сохранить подписи полей, названия кнопок-иконок и смысловые отметки.
+            Уведомления об ошибках и подтверждение профиля появляются по данным.
+            Визуальный аудит проверял локальный Chromium с подставленными
+            API-ответами.
+          </p>
+        </section>
+      </main>
+    </div>
+    <dialog id="viewer" aria-labelledby="viewer-title">
+      <div class="viewer-heading">
+        <h2 id="viewer-title"></h2>
+        <button tabindex="-1" type="button" id="viewer-close">закрыть</button>
+      </div>
+      <img id="viewer-image" alt="" />
+      <p id="viewer-note"></p>
+      <code id="viewer-source"></code>
+    </dialog>
+  </body>
+</html>

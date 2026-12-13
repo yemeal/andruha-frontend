@@ -1,4 +1,5 @@
 import { ApiError, authenticated, type PublicProfile } from "../api";
+import type { Attachment, DownloadTicket } from "./media";
 
 const prefix = "/api/v1/dialogues";
 const view = "groups-v1";
@@ -19,6 +20,7 @@ export type Message = {
   clientMessageId: string;
   text: string | null;
   attachmentIds: string[];
+  attachments?: Attachment[];
   position: number;
   version: number;
   sentAt: string;
@@ -57,9 +59,31 @@ export type Group = Pick<
   ownerId: string;
   version: number;
   avatarObjectId: string | null;
+  lastMemberAddedAt?: string;
 };
 
 type Page<T> = { items: T[]; nextCursor: string | null };
+
+export type SharedKind = "media" | "file" | "link";
+export type SharedItem = Pick<
+  Message,
+  "messageId" | "position" | "version" | "senderId" | "sentAt"
+> & {
+  kind: SharedKind;
+  ordinal: number;
+  objectId: string | null;
+  attachment: Attachment | null;
+  url: string | null;
+};
+export type LinkPreview = {
+  publisher?: string;
+  player?: string;
+  embedded?: boolean;
+  site: string;
+  title: string;
+  description: string;
+  cover: string | null;
+};
 export type ReceiptKind = "DELIVERED" | "READ";
 export type MessageReader = { readerId: string; statusVersion: number };
 export type ReceiptCheckpoint = { messageId: string; position: number };
@@ -80,9 +104,13 @@ export type SyncEntry = {
   sendRejection?: { clientMessageId: string; code: string } | null;
   sendConfirmation?: { clientMessageId: string };
 };
-type SyncPage = { items: SyncEntry[]; cursor: string; hasMore: boolean };
+export type SyncPage = { items: SyncEntry[]; cursor: string; hasMore: boolean };
 
-export type SendRequest = Readonly<{ clientMessageId: string; text: string }>;
+export type SendRequest = Readonly<{
+  clientMessageId: string;
+  text: string | null;
+  attachmentIds?: readonly string[];
+}>;
 export type MessageAction = Readonly<
   { dialogId: string; messageId: string } & (
     { type: "edit"; text: string | null; version: number } | { type: "delete" }
@@ -96,6 +124,7 @@ type MembershipAction =
 
 type GroupMetadataAction =
   | Readonly<{ type: "rename"; dialogId: string; title: string }>
+  | Readonly<{ type: "avatar"; dialogId: string; objectId: string | null }>
   | Readonly<{ type: "transfer"; dialogId: string; userId: string }>;
 
 export type GroupAction = MembershipAction | GroupMetadataAction;
@@ -104,20 +133,16 @@ function messagePath(id: string, messageId: string) {
   return `${prefix}/${id}/messages/${messageId}`;
 }
 
-function query(cursor: string | null, includeView = false, forSync = false) {
+function query(cursor: string | null, includeView = false) {
   const params = new URLSearchParams({ messageView });
   if (includeView) params.set("view", view);
-  if (forSync) {
-    params.set("receiptView", receiptView);
-    params.set("sendView", "confirmations-v1");
-  }
   if (cursor) params.set("cursor", cursor);
   return params.size ? "?" + params.toString() : "";
 }
 
 export function messagingHttp(signal: AbortSignal) {
   function call(path: string, init?: RequestInit) {
-    return authenticated(path, { ...init, signal });
+    return authenticated(path, { ...init, signal: init?.signal ?? signal });
   }
 
   async function json<T>(path: string, init?: RequestInit): Promise<T> {
@@ -128,10 +153,10 @@ export function messagingHttp(signal: AbortSignal) {
   return {
     list: (cursor: string | null) =>
       json<Page<DialogSnapshot>>(prefix + "/" + query(cursor, true)),
-    sync: (cursor: string | null) =>
-      json<SyncPage>(prefix + "/sync" + query(cursor, true, true)),
     detail: (id: string) =>
-      json<DialogSnapshot>(prefix + "/" + id + query(null, true)),
+      json<DialogSnapshot>(
+        prefix + "/" + id + query(null, true) + "&includeProfiles=false",
+      ),
     history: (id: string, cursor: string | null) => {
       const params = new URLSearchParams({
         limit: String(HISTORY_PAGE_SIZE),
@@ -143,6 +168,32 @@ export function messagingHttp(signal: AbortSignal) {
         prefix + "/" + id + "/messages?" + params.toString(),
       );
     },
+    shared: (
+      id: string,
+      type: SharedKind,
+      cursor: string | null,
+      signal: AbortSignal,
+    ) => {
+      const params = new URLSearchParams({ type, limit: "30" });
+      if (cursor) params.set("cursor", cursor);
+      return json<Page<SharedItem>>(`${prefix}/${id}/shared?${params}`, {
+        signal,
+        cache: "no-store",
+      });
+    },
+    linkPreview: (
+      id: string,
+      messageId: string,
+      version: number,
+      ordinal: number,
+      signal: AbortSignal,
+    ) =>
+      json<LinkPreview>(`${prefix}/${id}/link-previews/request`, {
+        method: "POST",
+        body: JSON.stringify({ messageId, version, ordinal }),
+        signal,
+        cache: "no-store",
+      }),
     direct: (peerId: string) =>
       json<{ dialog: DialogSnapshot; created: boolean }>(
         prefix + "/direct" + query(null),
@@ -158,20 +209,22 @@ export function messagingHttp(signal: AbortSignal) {
           method: "POST",
         },
       ),
-    send: (id: string, request: SendRequest) =>
-      json<{ message: MessageSnapshot }>(
-        prefix + "/" + id + "/messages" + query(null),
-        {
-          method: "POST",
-          body: JSON.stringify(request),
-        },
-      ),
     readMessage: (id: string, messageId: string) =>
       json<MessageSnapshot>(messagePath(id, messageId) + query(null)),
-    advanceReceipt: (id: string, kind: ReceiptKind, throughMessageId: string) =>
-      json<{ watermark: ReceiptWatermark }>(prefix + "/" + id + "/receipts", {
-        method: "POST",
-        body: JSON.stringify({ kind, throughMessageId }),
+    attachmentDownload: (
+      id: string,
+      messageId: string,
+      objectId: string,
+      signal: AbortSignal,
+    ) =>
+      json<DownloadTicket>(
+        messagePath(id, messageId) + `/attachments/${objectId}/download`,
+        { signal, cache: "no-store" },
+      ),
+    avatarDownload: (id: string, signal: AbortSignal) =>
+      json<DownloadTicket>(`${prefix}/${id}/avatar/download`, {
+        signal,
+        cache: "no-store",
       }),
     readers: (id: string, messageId: string, cursor: string | null) => {
       const params = new URLSearchParams({ limit: String(READERS_PAGE_SIZE) });
@@ -209,6 +262,18 @@ export function messagingHttp(signal: AbortSignal) {
         });
       }
       const path = prefix + "/" + action.dialogId;
+      if (action.type === "avatar") {
+        return json<Group>(
+          path + "/avatar",
+          action.objectId
+            ? {
+                method: "PUT",
+                headers,
+                body: JSON.stringify({ objectId: action.objectId }),
+              }
+            : { method: "DELETE", headers },
+        );
+      }
       if (action.type === "rename") {
         return json<Group>(path + "/group", {
           method: "PATCH",
@@ -296,6 +361,13 @@ export function messagesError(cause: unknown) {
   if (accessLost(cause)) return "диалог больше недоступен.";
   if (cause.status === 404) return "ресурс переписки недоступен.";
   if (cause.status === 403) return "для этого действия нет доступа.";
+  if (
+    cause.code === "attachment_validation_unavailable" ||
+    cause.code === "media_not_available"
+  )
+    return "вложения временно недоступны. попробуй ещё раз.";
+  if (cause.code === "attachment_not_usable")
+    return "вложение недоступно. выбери файл заново.";
   const conflicts: Record<string, string> = {
     owner_protected:
       "владелец может выйти после передачи владения. исключить владельца нельзя.",

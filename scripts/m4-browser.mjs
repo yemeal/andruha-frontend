@@ -161,13 +161,33 @@ async function openSession(
   const received = [];
   const sent = [];
   const syncs = [];
-  let syncBlocked = false;
+  const rejectedHttp = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (
+      pathname === syncPath ||
+      (request.method() === "POST" &&
+        /^\/api\/v1\/dialogues\/[^/]+\/(messages|receipts)$/.test(pathname))
+    )
+      rejectedHttp.push(pathname);
+  });
   let closes = 0;
   page.on("websocket", (socket) => {
     if (new URL(socket.url()).pathname !== "/ws") return;
     socket.on("framereceived", ({ payload }) => {
       const frame = parseFrame(payload);
       if (frame) received.push(frame);
+      if (frame?.type === "sync.page.v1") {
+        const request = sent.findLast(
+          (entry) =>
+            entry.type === "sync.request.v1" &&
+            entry.requestId === frame.requestId,
+        );
+        syncs.push({
+          inputCursor: request?.payload?.cursor,
+          body: frame.payload,
+        });
+      }
     });
     socket.on("framesent", ({ payload }) => {
       const frame = parseFrame(payload);
@@ -175,22 +195,6 @@ async function openSession(
     });
     socket.on("close", () => closes++);
   });
-  page.on("response", (response) => {
-    const url = new URL(response.url());
-    if (url.pathname !== syncPath || !response.ok()) return;
-    void response
-      .json()
-      .then((body) => {
-        syncs.push({ inputCursor: url.searchParams.get("cursor"), body });
-      })
-      .catch(() => undefined);
-  });
-  await page.route(
-    (url) => url.pathname === syncPath,
-    (route) =>
-      syncBlocked ? route.abort("internetdisconnected") : route.continue(),
-  );
-
   await page.goto(`${origin}/login`);
   await page.getByLabel("почта", { exact: true }).fill(email);
   await page.getByLabel("пароль", { exact: true }).fill(password);
@@ -218,16 +222,15 @@ async function openSession(
     true,
     "browser WS sending is disabled",
   );
+  assert.equal(ready.payload.syncAvailable, true);
   return {
     page,
+    rejectedHttp,
     received,
     sent,
     syncs,
     get closes() {
       return closes;
-    },
-    blockSync(value) {
-      syncBlocked = value;
     },
   };
 }
@@ -290,12 +293,11 @@ async function run(config) {
       );
       const last = second.syncs.at(-1);
       return page && !last.body.hasMore && last.body.cursor;
-    }, "second browser did not apply the initial HTTP checkpoint");
+    }, "second browser did not apply the initial WS checkpoint");
 
     const closes = second.closes;
     const frameCount = second.received.length;
     const syncCount = second.syncs.length;
-    second.blockSync(true);
     proxies[1].disconnect();
     await waitFor(
       () => second.closes > closes,
@@ -310,7 +312,6 @@ async function run(config) {
       "offline browser received the message early",
     );
 
-    second.blockSync(false);
     proxies[1].reconnect();
     await waitFor(
       () =>
@@ -324,15 +325,17 @@ async function run(config) {
     assert.equal(await row.count(), 1, "reconnect produced a duplicate row");
     const resumed = await waitFor(
       () => second.syncs[syncCount],
-      "second browser did not complete HTTP sync",
+      "second browser did not complete WS sync",
     );
     assert.equal(
       resumed.inputCursor,
       checkpoint,
-      "reconnect did not resume from the accepted HTTP checkpoint",
+      "reconnect did not resume from the accepted WS checkpoint",
     );
+    assert.deepEqual(first.rejectedHttp, []);
+    assert.deepEqual(second.rejectedHttp, []);
     process.stdout.write(
-      "UI-07 passed: two Chromium sessions, WS send and reconnect via HTTP sync\n",
+      "UI-07 passed: two Chromium sessions, WS send and reconnect via WS sync\n",
     );
   } finally {
     try {

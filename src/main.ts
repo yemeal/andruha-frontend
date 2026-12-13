@@ -3,6 +3,10 @@ import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
 import { getCurrentUser } from "./api";
 import "./styles.css";
+import "./ui/controls.css";
+import "./ui/chat-bubbles.css";
+import "./ui/presence.css";
+import "./ui/loading.css";
 
 const loadAuth = () => import("./pages/Auth.vue");
 

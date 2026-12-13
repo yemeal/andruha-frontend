@@ -98,7 +98,21 @@ function startSession(t, dialog = direct, storage = new Map(), initial = []) {
     }
 
     send(frame) {
-      this.sent.push(JSON.parse(frame));
+      const request = JSON.parse(frame);
+      if (request.type !== "sync.request.v1") return this.sent.push(request);
+      const { cursor } = request.payload;
+      syncCursors.push(cursor);
+      const read = routes.get("sync.request.v1");
+      const reply = read
+        ? read(cursor)
+        : (pages.get(cursor) ?? syncPage(cursor));
+      Promise.resolve(reply).then((payload) => {
+        this.frame({
+          type: payload.code ? "error.v1" : "sync.page.v1",
+          requestId: request.requestId,
+          payload,
+        });
+      });
     }
 
     frame(frame) {
@@ -109,7 +123,10 @@ function startSession(t, dialog = direct, storage = new Map(), initial = []) {
 
     ready(payload = { sendAvailable: true, receiptsAvailable: true }) {
       this.readyState = Socket.OPEN;
-      this.frame({ type: "connection.ready.v1", payload });
+      this.frame({
+        type: "connection.ready.v1",
+        payload: { syncAvailable: true, ...payload },
+      });
     }
 
     close(code = 1000) {
@@ -149,11 +166,6 @@ function startSession(t, dialog = direct, storage = new Map(), initial = []) {
     const url = new URL(path, window.location.href);
     const route = `${init.method ?? "GET"} ${url.pathname}`;
     if (routes.has(route)) return routes.get(route)(url, init);
-    if (route === `GET ${dialogues}/sync`) {
-      const cursor = url.searchParams.get("cursor");
-      syncCursors.push(cursor);
-      return Response.json(pages.get(cursor) ?? syncPage(cursor));
-    }
     if (route === `GET ${dialogues}/`)
       return Response.json({ items: [dialog, saved], nextCursor: null });
     if (route === `GET ${dialogues}/${dialog.dialogId}`)
@@ -193,16 +205,144 @@ async function selectDirect(session) {
   return session.activeFeed.value;
 }
 
-test("HTTP sync starts while the socket is unavailable and continues from its checkpoint after reconnect", async (t) => {
+test("new conversations and invitations rank by their latest activity", async (t) => {
+  const existing = {
+    ...direct,
+    lastPosition: 1,
+    lastMessage: message({ sentAt: "2026-12-03T10:00:00Z" }),
+  };
+  const { session, routes } = startSession(t, existing);
+  await until(() => session.dialogList.value.length === 2, "list not loaded");
+  const recentlyCreated = {
+    ...direct,
+    dialogId: "new-direct",
+    participantIds: ["alex", "peter"],
+    createdAt: "2026-12-03T11:00:00Z",
+  };
+  const group = {
+    ...direct,
+    dialogId: "group",
+    kind: "GROUP",
+    group: {
+      dialogId: "group",
+      kind: "GROUP",
+      title: "группа",
+      ownerId: "boris",
+      participantIds: ["boris", "alex"],
+      createdAt: timestamp,
+      version: 2,
+      avatarObjectId: null,
+      lastMemberAddedAt: "2026-12-03T12:00:00Z",
+    },
+  };
+  routes.set(`GET ${dialogues}/`, () =>
+    Response.json({
+      items: [
+        existing,
+        { ...saved, createdAt: "2026-12-03T13:00:00Z" },
+        recentlyCreated,
+        group,
+      ],
+      nextCursor: null,
+    }),
+  );
+  await session.refreshList();
+  assert.deepEqual(
+    session.dialogList.value.map((dialog) => dialog.dialogId),
+    ["group", "new-direct", "direct", "saved"],
+  );
+});
+
+test("presence follows the open Direct and drops frames from a previous view", async (t) => {
+  const { session, sockets, routes } = startSession(t);
+  routes.set(`GET ${dialogues}/saved`, () => Response.json(saved));
+  routes.set(`GET ${dialogues}/saved/messages`, () =>
+    Response.json({ items: [], nextCursor: null }),
+  );
+  const socket = sockets[0];
+  socket.ready({ presenceAvailable: true });
+  await selectDirect(session);
+  assert.equal(session.presencePending.value, true);
+  t.mock.timers.tick(500);
+  const request = socket.sent.find(
+    (frame) => frame.type === "presence.watch.v1",
+  );
+  assert.ok(request, "opening a Direct should request its presence snapshot");
+  assert.deepEqual(request.payload, { dialogId: "direct" });
+  const snapshot = {
+    type: "presence.snapshot.v1",
+    requestId: request.requestId,
+    payload: {
+      dialogId: "direct",
+      items: [{ userId: "boris", online: true, lastSeenAt: null }],
+    },
+  };
+  socket.frame({ ...snapshot, requestId: "an-old-request" });
+  assert.equal(session.presenceActivities.value.size, 0);
+  assert.equal(session.presencePending.value, true);
+  socket.frame(snapshot);
+  assert.equal(session.presencePending.value, false);
+  assert.equal(session.presenceActivities.value.get("boris")?.online, true);
+
+  const lastSeenAt = Date.parse(timestamp);
+  const change = {
+    type: "presence.changed.v1",
+    payload: { dialogId: "direct", userId: "boris", online: false, lastSeenAt },
+  };
+  socket.frame(change);
+  assert.equal(
+    session.presenceActivities.value.get("boris")?.lastSeenAt,
+    lastSeenAt,
+  );
+  t.mock.timers.tick(61000);
+  assert.equal(
+    socket.sent.filter((frame) => frame.type === "presence.watch.v1").length,
+    1,
+  );
+
+  session.select("saved");
+  assert.deepEqual(socket.sent.at(-1)?.payload, { dialogId: null });
+  assert.equal(session.presencePending.value, false);
+  socket.frame(snapshot);
+  socket.frame(change);
+  assert.equal(session.presenceActivities.value.size, 0);
+});
+
+test("ожидание статуса ограничено и не отменяет поздний ответ", async (t) => {
+  const { session, sockets } = startSession(t);
+  const socket = sockets[0];
+  socket.ready({ presenceAvailable: true });
+  await selectDirect(session);
+  t.mock.timers.tick(6000);
+  assert.equal(session.presencePending.value, false);
+  assert.equal(session.presenceActivities.value.size, 0);
+  const requests = socket.sent.filter(
+    (frame) => frame.type === "presence.watch.v1",
+  );
+  assert.equal(requests.length, 1);
+  socket.frame({
+    type: "presence.snapshot.v1",
+    requestId: requests[0].requestId,
+    payload: { dialogId: "direct", items: [{ userId: "boris", online: true }] },
+  });
+  assert.equal(session.presenceActivities.value.get("boris")?.online, true);
+  session.select(null);
+  session.select("direct");
+  assert.equal(session.presencePending.value, true);
+  session.select(null);
+  assert.equal(session.presencePending.value, false);
+});
+
+test("sync waits for a socket and resumes through empty pages on reconnect", async (t) => {
   const { session, sockets, syncCursors, pages } = startSession(t);
   assert.equal(sockets[0].url, "wss://messaging.test/ws");
-  await until(() => syncCursors.length === 1, "opening sync never started");
+  assert.deepEqual(syncCursors, []);
   await until(() => session.dialogList.value.length === 2, "list not loaded");
   session.select("direct");
   await until(() => session.activeFeed.value?.loaded, "history not loaded");
   sockets[0].ready();
   await until(
-    () => syncCursors.at(-1) === "checkpoint-0",
+    () => syncCursors.length === 1 && !session.syncing.value,
     "ready did not sync",
   );
   sockets[0].close(1012);
@@ -245,127 +385,54 @@ test("the list keeps its failure visible until a fresh snapshot is loaded", asyn
   assert.equal(session.listProblem.value, null);
 });
 
-test("a reconnect retains a sync failure until the HTTP catch-up succeeds", async (t) => {
+test("a failed WS page retries in the background with backoff and stops once current", async (t) => {
   const { session, sockets, syncCursors, routes } = startSession(t);
-  await until(() => syncCursors.length === 1, "initial sync never started");
-  const route = `GET ${dialogues}/sync`;
-  routes.set(route, () => Response.json({}, { status: 503 }));
+  routes.set("sync.request.v1", () => ({
+    code: "transport.unavailable",
+    retryable: true,
+  }));
   sockets[0].ready();
-  await until(() => session.syncProblem.value, "sync failure was not recorded");
-  const failure = session.syncProblem.value;
-
-  const response = deferredResponse();
-  routes.set(route, () => response.promise);
-  sockets[0].close(1012);
-  assert.strictEqual(session.syncProblem.value, failure);
-  t.mock.timers.tick(500);
-  assert.equal(sockets.length, 2);
-  sockets[1].ready();
-  assert.strictEqual(session.syncProblem.value, failure);
-
-  routes.delete(route);
-  response.resolve(Response.json(syncPage("checkpoint-1")));
-  await until(() => !session.syncProblem.value, "sync did not recover");
-  sockets[1].close(1012);
-  assert.equal(session.syncProblem.value, null);
+  await until(() => !!session.syncProblem.value, "failed sync not reported");
+  t.mock.timers.tick(999);
+  assert.deepEqual(syncCursors, [null]);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.deepEqual(syncCursors, [null, null]);
+  routes.delete("sync.request.v1");
+  t.mock.timers.tick(1999);
+  assert.equal(syncCursors.length, 2);
+  t.mock.timers.tick(1);
+  await until(() => !session.syncProblem.value, "automatic recovery failed");
+  t.mock.timers.tick(60000);
+  assert.equal(syncCursors.length, 3);
 });
 
-test("the HTTP-only connection sends one text command and applies its durable response", async (t) => {
-  const { session, sockets, routes } = startSession(t);
+test("a gateway without send capability leaves a retryable draft and never posts over HTTP", async (t) => {
+  const { session, sockets } = startSession(t);
   sockets[0].ready({ sendAvailable: false });
   const feed = await selectDirect(session);
-  const requests = [];
-  routes.set(`POST ${dialogues}/direct/messages`, (_url, init) => {
-    const body = JSON.parse(init.body);
-    requests.push(body);
-    return Response.json({ message: message(body) });
-  });
-
-  session.send("direct", "hello via HTTP");
-  await until(() => feed.messages.has("message-1"), "send did not settle");
-
-  assert.equal(requests.length, 1);
-  assert.match(requests[0].clientMessageId, /^.{14}7/);
-  assert.equal(requests[0].text, "hello via HTTP");
+  const id = session.send("direct", "hello");
+  await until(
+    () => feed.pending.get(id)?.status === "retry",
+    "send did not remain retryable",
+  );
   assert.deepEqual(sockets[0].sent, []);
-  assert.equal(feed.pending.size, 0);
-  assert.equal(feed.messages.get("message-1").text, "hello via HTTP");
+  assert.equal(feed.messages.size, 0);
 });
 
-test("legacy ready without capabilities keeps the socket open and uses HTTP for commands", async (t) => {
-  const { session, sockets, routes, pages, syncCursors } = startSession(t);
-  const socket = sockets[0];
-  t.mock.method(socket, "send", (frame) => {
-    socket.sent.push(JSON.parse(frame));
-    socket.close(1013);
-  });
-  const incoming = message({ messageId: "incoming", senderId: "boris" });
-  routes.set(`GET ${dialogues}/direct/messages`, () =>
-    Response.json({ items: [incoming], nextCursor: null }),
-  );
-  const receipts = [];
-  routes.set(`POST ${dialogues}/direct/receipts`, (_url, init) => {
-    const body = JSON.parse(init.body);
-    receipts.push(body);
-    const checkpoint = {
-      messageId: incoming.messageId,
-      position: incoming.position,
-    };
-    return Response.json({
-      watermark: {
-        dialogId: incoming.dialogId,
-        readerId: "alex",
-        statusVersion: 1,
-        deliveredThrough: checkpoint,
-        readThrough: checkpoint,
-      },
-    });
-  });
-  const sends = [];
-  routes.set(`POST ${dialogues}/direct/messages`, (_url, init) => {
-    const body = JSON.parse(init.body);
-    sends.push(body);
-    return Response.json({ message: message({ ...body, position: 2 }) });
-  });
-
-  socket.ready({ connectionId: "legacy" });
-  const feed = await selectDirect(session);
-  session.markRead(incoming);
-  t.mock.timers.tick(150);
-  assert.deepEqual(
-    socket.sent,
-    [],
-    "the notification socket received a command",
-  );
-  await until(() => receipts.length === 1, "read did not use HTTP");
-  assert.deepEqual(receipts, [{ kind: "READ", throughMessageId: "incoming" }]);
-
-  session.send("direct", "legacy HTTP send");
-  assert.deepEqual(
-    socket.sent,
-    [],
-    "the notification socket received a command",
-  );
-  await until(() => feed.messages.has("message-1"), "send did not use HTTP");
-  assert.equal(sends.length, 1);
-  assert.equal(sends[0].text, "legacy HTTP send");
-  await until(
-    () => syncCursors.at(-1) === "checkpoint-0",
-    "ready did not sync",
-  );
-
-  const next = message({ messageId: "next", senderId: "boris", position: 3 });
-  pages.set("checkpoint-0", syncPage("checkpoint-1", [messageEvent(next)]));
-  socket.frame({ type: "sync.required.v1", eventId: "persisted-1" });
-  await until(
-    () => feed.messages.has("next"),
-    "socket notice did not start sync",
-  );
-  assert.equal(socket.readyState, WebSocket.OPEN);
-  assert.equal(sockets.length, 1);
+test("legacy gateway never starts HTTP sync or receipts", async (t) => {
+  const { session, sockets, syncCursors } = startSession(t);
+  sockets[0].ready({ syncAvailable: false });
+  await selectDirect(session);
+  sockets[0].frame({ type: "sync.required.v1" });
+  document.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(60000);
+  assert.deepEqual(syncCursors, []);
+  assert.deepEqual(sockets[0].sent, []);
+  assert.ok(session.syncProblem.value);
 });
 
-test("an uncertain WebSocket send is reconciled from sync before a manual HTTP retry", async (t) => {
+test("an uncertain WebSocket send is reconciled after reconnect without an HTTP retry", async (t) => {
   const { session, sockets, syncCursors, pages, routes } = startSession(t);
   sockets[0].ready();
   const feed = await selectDirect(session);
@@ -391,13 +458,287 @@ test("an uncertain WebSocket send is reconciled from sync before a manual HTTP r
       messageEvent(message({ clientMessageId, text })),
     ]),
   );
-  session.retrySend("direct", clientMessageId);
+  t.mock.timers.tick(500);
+  sockets[1].ready();
   await until(() => feed.messages.has("message-1"), "retry did not reconcile");
 
   assert.deepEqual(posts, []);
   assert.equal(syncCursors.at(-1), "checkpoint-0");
   assert.equal(feed.pending.size, 0);
   assert.equal(feed.messages.get("message-1").clientMessageId, clientMessageId);
+});
+
+test("a background upload can be cancelled after switching chats without losing a new draft", async (t) => {
+  const { session, sockets } = startSession(t);
+  sockets[0].ready();
+  const feed = await selectDirect(session);
+  const put = deferredResponse();
+  let signal;
+  const upload = {
+    file: new File(["abc"], "отчёт.pdf", { type: "application/pdf" }),
+    mediaType: "application/pdf",
+    run(abort, progress) {
+      signal = abort;
+      progress("upload", 2);
+      return put.promise;
+    },
+  };
+  session.setDraft("direct", "подпись");
+  const id = session.sendUploads("direct", "подпись", [
+    { upload, mode: "file" },
+  ]);
+  assert.equal(session.drafts.has("direct"), false);
+  await until(() => signal, "upload has not started");
+  assert.equal(feed.pending.get(id).upload.items[0].bytes, 2);
+  session.setDraft("direct", "другой текст");
+  session.select(null);
+  assert.equal(signal.aborted, false);
+  session.cancelUpload("direct", id);
+  assert.equal(signal.aborted, true);
+  put.resolve({ objectId: "late" });
+  await setImmediate();
+  assert.equal(session.drafts.get("direct"), "другой текст");
+  assert.equal(feed.pending.size, 0);
+  assert.equal(
+    sockets[0].sent.some(({ type }) => type === "message.send.v1"),
+    false,
+  );
+});
+
+test("быстрый возврат в чат использует уже начатое чтение истории", async (t) => {
+  const { session, routes } = startSession(t);
+  const history = deferredResponse();
+  let requests = 0;
+  routes.set(`GET ${dialogues}/direct/messages`, () => {
+    requests++;
+    return history.promise;
+  });
+  await until(() => session.dialogList.value.length === 2, "нет списка");
+  session.select("direct");
+  await until(() => requests > 0, "нет запроса истории");
+  session.select(null);
+  session.select("direct");
+  history.resolve(Response.json({ items: [message()], nextCursor: null }));
+  await until(() => !session.activeFeed.value.busy, "запрос не завершён");
+  assert.equal(requests, 1);
+  assert.equal(
+    session.activeFeed.value.messages.get("message-1").text,
+    "hello",
+  );
+});
+
+test("закрытый чат сохраняет страницу и продолжает загрузку только со следующего курсора", async (t) => {
+  const { session, routes } = startSession(t);
+  const first = deferredResponse();
+  const cursors = [];
+  routes.set(`GET ${dialogues}/direct/messages`, (url) => {
+    const cursor = url.searchParams.get("cursor");
+    cursors.push(cursor);
+    if (!cursor) return first.promise;
+    return Response.json({
+      items: [message({ messageId: "second", position: 2 })],
+      nextCursor: null,
+    });
+  });
+  await until(() => session.dialogList.value.length === 2, "нет списка");
+  session.select("direct");
+  const feed = session.activeFeed.value;
+  session.select(null);
+  first.resolve(Response.json({ items: [message()], nextCursor: "next" }));
+  await until(() => !feed.busy, "первая страница не загружена");
+  assert.equal(feed.loaded, false);
+  assert.deepEqual(cursors, [null]);
+  session.select("direct");
+  await until(() => feed.loaded, "история не дочитана");
+  assert.equal(feed.messages.size, 2);
+  assert.deepEqual(cursors, [null, "next"]);
+});
+
+test("одна загрузка вложения для двух читателей, независимая отмена и удаление", async (t) => {
+  const { session, routes } = startSession(t);
+  const item = message({ attachmentIds: ["photo"] });
+  routes.set(`GET ${dialogues}/direct/messages`, () =>
+    Response.json({ items: [item], nextCursor: null }),
+  );
+  await selectDirect(session);
+  const file = deferredResponse();
+  let tickets = 0;
+  let downloads = 0;
+  let request;
+  routes.set(
+    `GET ${dialogues}/direct/messages/message-1/attachments/photo/download`,
+    () => {
+      tickets++;
+      return Response.json({ url: "/bytes", expiresAt: timestamp });
+    },
+  );
+  routes.set("GET /bytes", (_url, init) => {
+    request = init.signal;
+    downloads++;
+    return file.promise;
+  });
+  const read = (signal = new AbortController().signal) =>
+    session.attachmentBlob("direct", "message-1", "photo", signal);
+  const preview = new AbortController();
+  const first = read(preview.signal);
+  const second = read();
+  await until(() => request, "нет загрузки");
+  preview.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  assert.equal(request.aborted, false);
+  file.resolve(new Response("image"));
+  assert.equal(await (await second).text(), "image");
+  assert.equal(await (await read()).text(), "image");
+  const action = { type: "delete", dialogId: "direct", messageId: "message-1" };
+  routes.set(`DELETE ${dialogues}/direct/messages/message-1`, () =>
+    Response.json({ ...action, isDeleted: true, position: 1, version: 2 }),
+  );
+  await session.changeMessage(action, "delete");
+  await assert.rejects(read(), { status: 404 });
+  assert.equal(tickets, 1);
+  assert.equal(downloads, 1);
+});
+
+test("прокрутка не перезапускает загрузку вложения, когда за экран ушли все превью", async (t) => {
+  const { session, routes } = startSession(t);
+  const item = message({ attachmentIds: ["photo"] });
+  routes.set(`GET ${dialogues}/direct/messages`, () =>
+    Response.json({ items: [item], nextCursor: null }),
+  );
+  await selectDirect(session);
+  const ticket = deferredResponse();
+  const file = deferredResponse();
+  const tickets = [];
+  const downloads = [];
+  routes.set(
+    `GET ${dialogues}/direct/messages/message-1/attachments/photo/download`,
+    (_url, init) => {
+      tickets.push(init.signal);
+      return ticket.promise;
+    },
+  );
+  routes.set("GET /bytes", (_url, init) => {
+    downloads.push(init.signal);
+    return file.promise;
+  });
+  const read = (signal) =>
+    session.attachmentBlob("direct", "message-1", "photo", signal);
+  async function scrollPast(started) {
+    const preview = new AbortController();
+    const pending = read(preview.signal);
+    await until(started, "ожидалось начало запроса");
+    preview.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    await setImmediate();
+  }
+
+  await scrollPast(() => tickets.length > 0);
+  assert.equal(
+    tickets[0].aborted,
+    false,
+    "запрос ссылки прерван при прокрутке",
+  );
+  ticket.resolve(Response.json({ url: "/bytes", expiresAt: timestamp }));
+  await scrollPast(() => downloads.length > 0);
+  assert.equal(
+    downloads[0].aborted,
+    false,
+    "запрос файла прерван при прокрутке",
+  );
+  const returned = read(new AbortController().signal);
+  await setImmediate();
+  assert.equal(tickets.length, 1);
+  assert.equal(downloads.length, 1);
+  file.resolve(new Response("image"));
+  assert.equal(await (await returned).text(), "image");
+});
+
+test("при смене фото группы запоздалый ответ не попадает в кэш, сбой можно повторить", async (t) => {
+  const group = {
+    ...direct,
+    kind: "GROUP",
+    version: 1,
+    title: "Чат",
+    ownerId: "alex",
+    avatarObjectId: "first",
+  };
+  const { session, routes } = startSession(t, { ...group, group });
+  const delayed = deferredResponse();
+  let attempts = 0;
+  routes.set(`GET ${dialogues}/direct/avatar/download`, () =>
+    Response.json({ url: "/avatar", expiresAt: timestamp }),
+  );
+  routes.set("GET /avatar", () => {
+    attempts++;
+    if (attempts === 1) return delayed.promise;
+    if (attempts === 2) return new Response("error", { status: 503 });
+    return new Response("current");
+  });
+  await until(() => session.groups.has("direct"), "нет группы");
+  const read = () => session.avatarBlob("direct", new AbortController().signal);
+  const previous = read();
+  await until(() => attempts > 0, "нет загрузки аватара");
+  group.avatarObjectId = "second";
+  group.version++;
+  await session.refreshList();
+  delayed.resolve(new Response("obsolete"));
+  await assert.rejects(previous, { name: "AbortError" });
+  await assert.rejects(read(), /GET 503/);
+  assert.equal(await (await read()).text(), "current");
+  assert.equal(await (await read()).text(), "current");
+  assert.equal(attempts, 3);
+});
+
+test("an attachment-only send keeps ordered ready objects when retried over WebSocket", async (t) => {
+  const { session, sockets, routes } = startSession(t);
+  sockets[0].ready();
+  const feed = await selectDirect(session);
+  const attachments = [
+    {
+      objectId: "image",
+      mediaType: "image/png",
+      sizeBytes: 16,
+      sha256Base64: "image hash",
+    },
+    {
+      objectId: "document",
+      mediaType: "application/pdf",
+      sizeBytes: 25,
+      sha256Base64: "document hash",
+    },
+  ];
+  const clientMessageId = session.send("direct", "", attachments);
+  const request = {
+    clientMessageId,
+    text: null,
+    attachmentIds: ["image", "document"],
+  };
+  assert.deepEqual(sockets[0].sent[0].payload, {
+    dialogId: "direct",
+    ...request,
+  });
+  assert.deepEqual(feed.pending.get(clientMessageId)?.attachments, attachments);
+
+  sockets[0].close(1012);
+  await until(
+    () => feed.pending.get(clientMessageId)?.status === "retry",
+    "lost send is not retryable",
+  );
+  t.mock.timers.tick(500);
+  sockets[1].ready();
+  await setImmediate();
+  session.retrySend("direct", clientMessageId);
+  assert.deepEqual(sockets[1].sent[0].payload, {
+    dialogId: "direct",
+    ...request,
+  });
+  routes.set("sync.request.v1", () =>
+    syncPage("done", [messageEvent(message({ ...request, attachments }))]),
+  );
+  sockets[1].frame({ type: "sync.required.v1" });
+  await until(() => feed.messages.has("message-1"), "retry did not settle");
+  assert.deepEqual(feed.messages.get("message-1").attachments, attachments);
+  assert.equal(feed.pending.size, 0);
 });
 
 test("reconnect recovers a terminal rejection when the realtime result was lost", async (t) => {
@@ -447,7 +788,7 @@ test("sync applies current versions and a late duplicate cannot restore a delete
   sockets[0].ready();
   const feed = await selectDirect(session);
   await until(
-    () => syncCursors.at(-1) === "checkpoint-0",
+    () => syncCursors.length === 1 && !session.syncing.value,
     "opening sync not applied",
   );
   await setImmediate();
@@ -504,7 +845,7 @@ test("cursor expiry rebuilds the open history then reads changes since the new c
   sockets[0].ready();
   const feed = await selectDirect(session);
   await until(
-    () => syncCursors.at(-1) === "checkpoint-0",
+    () => syncCursors.length === 1 && !session.syncing.value,
     "opening sync not applied",
   );
   await setImmediate();
@@ -513,14 +854,13 @@ test("cursor expiry rebuilds the open history then reads changes since the new c
     trace.push("history");
     return Response.json({ items: [message()], nextCursor: null });
   });
-  routes.set(`GET ${dialogues}/sync`, (url) => {
-    const cursor = url.searchParams.get("cursor");
+  routes.set("sync.request.v1", (cursor) => {
     trace.push(cursor);
     if (cursor === "checkpoint-0")
-      return Response.json({ code: "full_resync_required" }, { status: 410 });
-    if (cursor === null) return Response.json(syncPage("snapshot-checkpoint"));
+      return { code: "full_resync_required", retryable: false };
+    if (cursor === null) return syncPage("snapshot-checkpoint");
     const changed = message({ text: "changed during reload", version: 2 });
-    return Response.json(syncPage("checkpoint-2", [messageEvent(changed)]));
+    return syncPage("checkpoint-2", [messageEvent(changed)]);
   });
 
   sockets[0].frame({ type: "sync.required.v1", eventId: "expired-1" });
@@ -630,7 +970,7 @@ test("group receipts track each reader version and current membership independen
     "group history not loaded",
   );
   await until(
-    () => syncCursors.at(-1) === "checkpoint-0",
+    () => syncCursors.length === 1 && !session.syncing.value,
     "opening sync not applied",
   );
   await setImmediate();
@@ -715,68 +1055,61 @@ for (const [mode, receiptsAvailable] of [
   ["disabled", false],
   ["unannounced", undefined],
 ]) {
-  test(`while WS receipts are ${mode}, a visible read uses one HTTP acknowledgement`, async (t) => {
+  test(`while WS receipts are ${mode}, reads wait for the next capable socket`, async (t) => {
     const { session, sockets, routes } = startSession(t);
     sockets[0].ready({ sendAvailable: true, receiptsAvailable });
     const incoming = message({ senderId: "boris" });
     routes.set(`GET ${dialogues}/direct/messages`, () =>
       Response.json({ items: [incoming], nextCursor: null }),
     );
-    const receipts = [];
-    routes.set(`POST ${dialogues}/direct/receipts`, (_url, init) => {
-      receipts.push(JSON.parse(init.body));
-      const checkpoint = {
-        messageId: incoming.messageId,
-        position: incoming.position,
-      };
-      return Response.json({
-        changed: true,
-        watermark: {
-          dialogId: incoming.dialogId,
-          readerId: "alex",
-          statusVersion: 1,
-          deliveredThrough: checkpoint,
-          readThrough: checkpoint,
-        },
-      });
-    });
     await selectDirect(session);
     session.markRead(incoming);
     t.mock.timers.tick(150);
     assert.deepEqual(sockets[0].sent, []);
-    await until(() => receipts.length === 1, "HTTP receipt was not sent");
-    session.markRead(incoming);
-    await setImmediate();
+    sockets[0].close(1012);
+    t.mock.timers.tick(500);
+    sockets[1].ready();
     t.mock.timers.tick(150);
-
-    assert.deepEqual(receipts, [
-      { kind: "READ", throughMessageId: "message-1" },
-    ]);
-    assert.deepEqual(sockets[0].sent, []);
+    const [receipt] = sockets[1].sent;
+    assert.equal(receipt.type, "receipt.advance.v1");
+    assert.deepEqual(receipt.payload, {
+      dialogId: "direct",
+      kind: "READ",
+      throughMessageId: "message-1",
+    });
+    sockets[1].frame({
+      type: "command.accepted.v1",
+      requestId: receipt.requestId,
+    });
+    await setImmediate();
+    session.markRead(incoming);
+    t.mock.timers.tick(150);
+    assert.equal(sockets[1].sent.length, 1);
   });
 }
 
-test("an HTTP-only connection periodically catches up without receiving a socket notice", async (t) => {
+test("idle sockets never poll and use a notice to read the next page", async (t) => {
   const { session, sockets, syncCursors, pages } = startSession(t);
-  sockets[0].ready({ sendAvailable: false, receiptsAvailable: false });
+  sockets[0].ready({ sendAvailable: false });
   const feed = await selectDirect(session);
-  await until(
-    () => syncCursors.at(-1) === "checkpoint-0",
-    "opening sync not applied",
-  );
-  await setImmediate();
   pages.set(
     "checkpoint-0",
     syncPage("checkpoint-1", [messageEvent(message())]),
   );
-
-  t.mock.timers.tick(5000);
-
+  for (let i = 0; i < 3; i++) {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("online"));
+    t.mock.timers.tick(60000);
+    await setImmediate();
+  }
+  assert.deepEqual(syncCursors, [null]);
+  assert.equal(feed.messages.size, 0);
+  sockets[0].frame({ type: "sync.required.v1", eventId: "incoming" });
   await until(
     () => feed.messages.has("message-1"),
-    "HTTP-only sync did not catch up",
+    "socket notice not applied",
   );
-  assert.equal(syncCursors.at(-1), "checkpoint-0");
+  assert.deepEqual(syncCursors, [null, "checkpoint-0"]);
 });
 
 test("broker ACK queues a send and duplicate persisted notices share one authoritative read", async (t) => {
@@ -785,7 +1118,7 @@ test("broker ACK queues a send and duplicate persisted notices share one authori
   const feed = await selectDirect(session);
   const result = deferredResponse();
   let reads = 0;
-  routes.set(`GET ${dialogues}/direct/messages/message-1`, () => {
+  routes.set("sync.request.v1", () => {
     reads++;
     return result.promise;
   });
@@ -811,7 +1144,9 @@ test("broker ACK queues a send and duplicate persisted notices share one authori
   sockets[0].frame(persisted);
   sockets[0].frame(persisted);
   assert.equal(feed.messages.size, 0);
-  result.resolve(Response.json(message({ clientMessageId })));
+  result.resolve(
+    syncPage("saved", [messageEvent(message({ clientMessageId }))]),
+  );
   await until(
     () => feed.messages.has("message-1"),
     "persisted send not applied",
@@ -823,46 +1158,26 @@ test("broker ACK queues a send and duplicate persisted notices share one authori
   assert.equal(session.receiptStatus(feed.messages.get("message-1")), "sent");
 });
 
-test("switching an uncertain send to HTTP waits for an available sync and preserves the original command", async (t) => {
-  const { session, sockets, routes } = startSession(t);
+test("manual retry during a disconnect never changes transport or client ID", async (t) => {
+  const { session, sockets } = startSession(t);
   sockets[0].ready();
   const feed = await selectDirect(session);
-  let syncAvailable = false;
-  const requests = [];
-  routes.set(`GET ${dialogues}/sync`, (url) => {
-    requests.push("sync");
-    return syncAvailable
-      ? Response.json(syncPage(url.searchParams.get("cursor")))
-      : Response.json({ code: "storage.unavailable" }, { status: 503 });
-  });
-  routes.set(`POST ${dialogues}/direct/messages`, (_url, init) => {
-    const body = JSON.parse(init.body);
-    requests.push(body);
-    return Response.json({ message: message(body) });
-  });
-  session.send("direct", "same intent after an outage");
-  const { clientMessageId, text } = sockets[0].sent[0].payload;
+  const id = session.send("direct", "uncertain");
   sockets[0].close(1012);
   await until(
-    () => feed.pending.get(clientMessageId)?.status === "retry",
-    "lost send is not retryable",
+    () => feed.pending.get(id)?.status === "retry",
+    "send not retryable",
   );
-
-  session.retrySend("direct", clientMessageId);
+  session.retrySend("direct", id);
   await until(
-    () => feed.pending.get(clientMessageId)?.status === "retry",
-    "failed sync did not preserve the retry",
+    () => feed.pending.get(id)?.status === "retry",
+    "offline retry not retained",
   );
-  assert.ok(requests.length > 0);
-  assert.ok(requests.every((request) => request === "sync"));
-
-  syncAvailable = true;
-  session.retrySend("direct", clientMessageId);
-  session.retrySend("direct", clientMessageId);
-  await until(() => feed.messages.has("message-1"), "retry did not settle");
-
-  assert.deepEqual(requests.slice(-2), ["sync", { clientMessageId, text }]);
-  assert.equal(requests.filter((request) => request !== "sync").length, 1);
+  t.mock.timers.tick(500);
+  sockets[1].ready();
+  await setImmediate();
+  session.retrySend("direct", id);
+  assert.deepEqual(sockets[1].sent[0].payload, sockets[0].sent[0].payload);
 });
 
 test("a lost broker ACK retries over the ready socket with a new request ID and the same send ID", async (t) => {
@@ -903,10 +1218,7 @@ test("a send accepted before disconnection settles once from the reconnect sync"
     "send was not queued",
   );
   sockets[0].close(1012);
-  await until(
-    () => syncCursors.at(-1) === "checkpoint-0",
-    "disconnect sync did not run",
-  );
+  assert.deepEqual(syncCursors, [null]);
   await setImmediate();
   const persisted = messageEvent(message({ clientMessageId, text }));
   pages.set("checkpoint-0", syncPage("checkpoint-1", [persisted, persisted]));
@@ -937,7 +1249,7 @@ test("reconnect clears a pending send that was deleted before its confirmation a
     "send was not queued",
   );
   sockets[0].close(1012);
-  await until(() => syncCursors.at(-1) === "checkpoint-0", "sync did not run");
+  assert.deepEqual(syncCursors, [null]);
   await setImmediate();
   const tombstone = {
     dialogId: "direct",
@@ -1059,26 +1371,21 @@ test("the chat badge counts new incoming messages once and clears them on read o
   );
 });
 
-test("stop aborts pending HTTP and ignores a late socket frame and HTTP response", async (t) => {
+test("stop cancels outstanding socket requests and ignores late replies", async (t) => {
   const { session, sockets, routes } = startSession(t);
-  sockets[0].ready({ sendAvailable: false });
+  sockets[0].ready();
   const feed = await selectDirect(session);
   const response = deferredResponse();
-  let signal;
-  let request;
-  routes.set(`POST ${dialogues}/direct/messages`, (_url, init) => {
-    signal = init.signal;
-    request = JSON.parse(init.body);
-    return response.promise;
-  });
-  session.send("direct", "old session draft");
+  routes.set("sync.request.v1", () => response.promise);
+  const clientMessageId = session.send("direct", "old session draft");
+  sockets[0].frame({ type: "sync.required.v1" });
   assert.equal(feed.pending.size, 1);
   session.stop();
-  assert.equal(signal.aborted, true);
   assert.equal(sockets[0].readyState, 3);
-
   sockets[0].frame({ type: "sync.required.v1", eventId: "late" });
-  response.resolve(Response.json({ message: message(request) }));
+  response.resolve(
+    syncPage("late", [messageEvent(message({ clientMessageId }))]),
+  );
   await setImmediate();
   t.mock.timers.tick(60_000);
 

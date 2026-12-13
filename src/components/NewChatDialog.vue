@@ -6,13 +6,15 @@ import { MAX_GROUP_TITLE_LENGTH, MAX_INITIAL_MEMBERS } from "../messaging/http";
 import type { GroupOperation } from "../messaging/session";
 import { avatarUrl, memberCount, profileName } from "../messaging/presentation";
 import { useProfileLookup } from "../messaging/useProfileLookup";
+import { motionMilliseconds } from "../ui/motion";
+import { normalizeUsername, USERNAME_PATTERN } from "../username";
 import ChatAvatar from "./ChatAvatar.vue";
+import LoadingRows from "./LoadingRows.vue";
 import ProfileName from "./ProfileName.vue";
 import SegmentedControl from "./SegmentedControl.vue";
 
 const SEARCH_DELAY_MS = 300;
 const PEOPLE_PAGE_SIZE = 12;
-const USERNAME = /^[a-z0-9_]{3,32}$/;
 const CHAT_MODES = [
   { value: "find", label: "личный чат" },
   { value: "create", label: "группа" },
@@ -85,7 +87,7 @@ const selected = computed(
 const atLimit = computed(() => members.value.length >= MAX_INITIAL_MEMBERS);
 
 const query = ref("");
-const term = computed(() => query.value.trim().replace(/^@/, "").toLowerCase());
+const term = computed(() => normalizeUsername(query.value));
 const { found, failure, busy, clear, search } = useProfileLookup(
   props.find,
   props.authFailure,
@@ -96,7 +98,7 @@ let timer: number | undefined;
 async function findNow() {
   window.clearTimeout(timer);
   waiting.value = false;
-  if (!USERNAME.test(term.value) || locked.value) return;
+  if (!USERNAME_PATTERN.test(term.value) || locked.value) return;
   const person = await search(term.value);
   if (person) emit("found", person);
 }
@@ -106,7 +108,7 @@ watch(
     clear();
     visibleCount.value = PEOPLE_PAGE_SIZE;
     waiting.value = false;
-    if (!USERNAME.test(name)) return;
+    if (!USERNAME_PATTERN.test(name)) return;
     waiting.value = true;
     timer = window.setTimeout(findNow, SEARCH_DELAY_MS);
     cleanup(() => window.clearTimeout(timer));
@@ -134,10 +136,9 @@ const searchHint = computed(() => {
   if (found.value?.user_id === props.selfId) return "это твой профиль.";
   if (matches.value.length) return "";
   if (!query.value.trim()) return "";
-  if (busy.value || waiting.value) return "ищем…";
   if (missing.value) return "ник не найден.";
   if (/^[a-z0-9_]{0,2}$/.test(term.value)) return "в нике минимум 3 символа.";
-  if (!USERNAME.test(term.value))
+  if (!USERNAME_PATTERN.test(term.value))
     return "в чатах совпадений нет. введи точный @ник.";
   return "";
 });
@@ -199,9 +200,8 @@ watch(
 
     const height = element.offsetHeight;
     const styles = getComputedStyle(element);
-    const duration = Number.parseFloat(
-      styles.getPropertyValue("--chat-motion-control"),
-    );
+    const duration = motionMilliseconds(styles, "--chat-motion-control");
+    if (!duration) return;
     const easing = styles.getPropertyValue("--chat-motion-ease").trim();
     if (height !== previousHeight) {
       const overshoot =
@@ -244,8 +244,10 @@ watch(
       <header class="create-header">
         <h2 :id="id + '-heading'" tabindex="-1" autofocus>новый чат</h2>
         <button
+          tabindex="-1"
           type="button"
           class="close-create"
+          data-ui-button="icon"
           aria-label="закрыть"
           @click="emit('close')"
         >
@@ -282,6 +284,7 @@ watch(
             <input
               :id="id + '-title'"
               ref="titleField"
+              data-ui-field="text"
               v-model="title"
               :disabled="locked"
               required
@@ -291,7 +294,7 @@ watch(
             <p
               v-if="titleError"
               :id="id + '-title-error'"
-              class="create-error"
+              class="ui-field-error"
               role="alert"
             >
               {{ titleError }}
@@ -310,6 +313,7 @@ watch(
           >
             <li v-for="person in members" :key="person.user_id">
               <button
+                tabindex="-1"
                 type="button"
                 :aria-label="'убрать ' + profileName(person)"
                 :disabled="locked"
@@ -325,7 +329,7 @@ watch(
               </button>
             </li>
           </ul>
-          <div class="recipient-search">
+          <div class="recipient-search" data-ui-field="search">
             <Search :size="18" aria-hidden="true" />
             <input
               :id="id + '-search'"
@@ -338,9 +342,11 @@ watch(
               @keydown.enter.prevent="findNow"
             />
             <button
+              tabindex="-1"
               v-if="query"
               type="button"
               aria-label="очистить поиск"
+              data-ui-button="icon"
               :disabled="locked"
               @click="
                 query = '';
@@ -353,6 +359,7 @@ watch(
           <p v-if="failure && !missing" class="create-error" role="alert">
             {{ humanError(failure) }}
             <button
+              tabindex="-1"
               type="button"
               class="retry-search"
               :disabled="locked"
@@ -361,7 +368,11 @@ watch(
               повторить поиск
             </button>
           </p>
-          <p v-if="searchHint" class="picker-hint" role="status">
+          <LoadingRows
+            v-if="!matches.length && (busy || waiting)"
+            label="ищем пользователя"
+          />
+          <p v-else-if="searchHint" class="picker-hint" role="status">
             {{ searchHint }}
           </p>
           <template v-if="matches.length">
@@ -372,6 +383,7 @@ watch(
                 :key="person.user_id"
               >
                 <button
+                  tabindex="-1"
                   type="button"
                   :aria-pressed="
                     group ? selected.has(person.user_id) : undefined
@@ -412,6 +424,8 @@ watch(
               </li>
             </ul>
             <button
+              tabindex="-1"
+              data-ui-button="secondary"
               v-if="matches.length > visibleCount"
               type="button"
               class="more-people"
@@ -440,7 +454,9 @@ watch(
             members.length ? memberCount(members.length + 1) : "пока только ты"
           }}</span>
           <button
+            tabindex="-1"
             class="start-group"
+            data-ui-button="primary"
             type="submit"
             :form="id + '-group'"
             :disabled="sending || cooldown"
@@ -464,23 +480,32 @@ watch(
   --gutter: 24px;
   --dim: var(--muted);
   --wash: var(--chat-hover);
-  width: min(470px, calc(100% - 32px));
+  width: min(470px, calc(100% - 2 * var(--chat-dialog-inline-gap)));
+  /* Center in the visible viewport while the phone keyboard is open. */
+  inset-block: var(--chat-viewport-top, 0px)
+    calc(
+      100dvh - var(--chat-viewport-height, 100dvh) -
+        var(--chat-viewport-top, 0px)
+    );
   max-width: none;
   max-height: none;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 22px;
+  border: 0;
+  border-radius: var(--chat-island-radius);
   color: var(--ink);
   overflow: hidden;
 }
 .new-chat-dialog::backdrop {
-  background: rgb(25 26 38 / 38%);
+  background: var(--chat-overlay);
 }
 .new-chat-surface {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  max-height: min(760px, calc(100dvh - 40px));
+  max-height: min(
+    760px,
+    calc(var(--chat-viewport-height, 100dvh) - 2 * var(--chat-dialog-block-gap))
+  );
 }
 .create-header,
 .create-footer > div,
@@ -508,15 +533,19 @@ watch(
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 50%;
   padding: 0;
   color: var(--dim);
   background: transparent;
 }
+.close-create {
+  background: var(--chat-glass-sheen), var(--chat-field);
+  box-shadow: var(--chat-glass-rim);
+}
 .close-create:hover,
 .recipient-search button:hover {
   color: var(--ink);
-  background: var(--wash);
+  background-color: var(--wash);
 }
 .create-modes {
   margin: 0 var(--gutter) 4px;
@@ -558,7 +587,7 @@ watch(
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 31%;
+  border-radius: 50%;
   background: var(--chat-selected);
   color: var(--violet-dark);
 }
@@ -568,22 +597,8 @@ watch(
   font-weight: 600;
   font-size: 14px;
 }
-.group-identity input,
-.recipient-search {
-  width: 100%;
-  min-height: 46px;
-  border: 1px solid var(--chat-field-border);
-  border-radius: 11px;
-  background: var(--chat-field);
-  color: var(--ink);
-}
 .group-identity input {
   margin-top: 6px;
-  padding: 8px 12px;
-  font-size: var(--touch-input-font-size, 15px);
-}
-.group-identity input[aria-invalid="true"] {
-  border-color: var(--chat-danger);
 }
 .recipient-label {
   margin-bottom: 8px;
@@ -593,31 +608,8 @@ watch(
   font-size: 13px;
   color: var(--dim);
 }
-.recipient-search {
-  display: flex;
-  align-items: center;
-  padding: 0 4px 0 12px;
-  gap: 8px;
-  color: var(--dim);
-}
-.recipient-search input {
-  min-width: 0;
-  flex: 1;
-  background: transparent;
-  border: 0;
-  outline: 0;
-  height: 44px;
-  font-size: var(--touch-input-font-size, 15px);
-  color: var(--ink);
-}
 .recipient-search > svg {
   flex: none;
-}
-.recipient-search:focus-within,
-.group-identity input:focus-visible {
-  border-color: var(--violet-dark);
-  outline: 2px solid var(--violet);
-  outline-offset: 1px;
 }
 .choose-people h3 {
   margin: 20px 0 6px;
@@ -642,7 +634,7 @@ watch(
   align-items: center;
   gap: 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 999px;
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -652,7 +644,8 @@ watch(
   background: var(--wash);
 }
 .candidate-list button[aria-pressed="true"] {
-  background: var(--chat-selected);
+  background: var(--chat-glass-sheen), var(--chat-selected);
+  box-shadow: var(--chat-glass-lens);
 }
 .candidate-list .chat-avatar {
   --avatar-size: 40px;
@@ -661,6 +654,7 @@ watch(
   min-width: 0;
   flex: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .candidate-copy strong {
@@ -762,58 +756,21 @@ watch(
   margin: 0 0 8px;
 }
 .start-group {
-  min-height: 46px;
-  padding: 10px 20px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--chat-accent-glass);
-  box-shadow: var(--chat-glass-edge);
-  color: white;
   font-size: 15px;
-  font-weight: 600;
-}
-.start-group:hover:not(:disabled) {
-  background: var(--chat-primary-hover);
 }
 .new-chat-dialog button:disabled {
   opacity: 0.55;
 }
 @media (max-width: 780px),
   (pointer: coarse) and (max-width: 1024px) and (max-height: 500px) {
-  .new-chat-dialog {
-    --gutter: 20px;
-    width: 100%;
-    margin: auto 0 0;
-    border: 0;
-    border-radius: 20px 20px 0 0;
-  }
-  dialog.new-chat-dialog[open] {
-    animation: new-chat-sheet-in 360ms var(--chat-motion-ease);
-  }
-  .new-chat-surface {
-    max-height: calc(100dvh - max(8px, env(safe-area-inset-top)));
-    padding-bottom: env(safe-area-inset-bottom);
-  }
   .picked-people button {
     min-height: 44px;
-  }
-}
-@keyframes new-chat-sheet-in {
-  from {
-    transform: translateY(100%);
-  }
-  78% {
-    transform: translateY(-4px);
-    animation-timing-function: ease-in-out;
   }
 }
 @media (max-height: 420px) {
   .create-header {
     padding-top: 4px;
     padding-bottom: 0;
-  }
-  .new-chat-surface {
-    max-height: calc(100dvh - 8px);
   }
   .create-body,
   .create-footer {

@@ -154,6 +154,7 @@ onUnmounted(() => {
 
 <template>
   <button
+    tabindex="-1"
     ref="card"
     type="button"
     class="meme-card"

@@ -171,7 +171,7 @@ async function restart() {
               }"
               :style="cardStyle"
               role="group"
-              tabindex="0"
+              tabindex="-1"
               aria-label="диалог. стрелка влево для обычного, стрелка вправо для проверки"
               @pointerdown="onPointerDown"
               @pointermove="onPointerMove"
@@ -193,6 +193,7 @@ async function restart() {
 
           <div class="dialogue-game-actions" aria-label="варианты ответа">
             <button
+              tabindex="-1"
               type="button"
               class="dialogue-choice dialogue-choice-ordinary"
               :disabled="selected !== null"
@@ -201,6 +202,7 @@ async function restart() {
               <ArrowLeft :size="19" aria-hidden="true" /> обычный
             </button>
             <button
+              tabindex="-1"
               type="button"
               class="dialogue-choice dialogue-choice-review"
               :disabled="selected !== null"
@@ -222,7 +224,7 @@ async function restart() {
               correct ? "верно" : "неверно"
             }}</strong>
             <p class="dialogue-result-explanation">{{ current.explanation }}</p>
-            <button type="button" @click="next">
+            <button tabindex="-1" type="button" @click="next">
               {{
                 roundIndex === dialogues.length - 1
                   ? "узнать результат"
@@ -238,7 +240,12 @@ async function restart() {
         <div v-else class="dialogue-finish" role="status">
           <h3>{{ score }} из {{ dialogues.length }}</h3>
           <p>андрюха благодарит за помощь с вымышленными переписками.</p>
-          <button ref="restartButton" type="button" @click="restart">
+          <button
+            tabindex="-1"
+            ref="restartButton"
+            type="button"
+            @click="restart"
+          >
             сыграть ещё раз
           </button>
         </div>

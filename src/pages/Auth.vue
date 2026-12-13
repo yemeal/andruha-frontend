@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { RouterLink, useRouter } from "vue-router";
+import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
 import { ArrowLeft } from "@lucide/vue";
 import { getCurrentUser, humanError, login, register } from "../api";
+import ProfileSetup from "../components/ProfileSetup.vue";
+import { backSwipe, mobileLayout } from "../ui/mobileNavigation";
 
 const props = defineProps<{ kind: "login" | "register" }>();
 const router = useRouter();
@@ -11,31 +13,57 @@ const email = ref("");
 const password = ref("");
 const confirm = ref("");
 const busy = ref(false);
+const setupUserId = ref<string>();
+onBeforeRouteLeave((to, from) => {
+  if (
+    mobileLayout.matches &&
+    (busy.value || setupUserId.value) &&
+    to.path === "/" &&
+    router.options.history.location !== from.fullPath
+  )
+    return false;
+});
+const swipe = backSwipe(
+  () => true,
+  () => {
+    if (busy.value || setupUserId.value) return;
+    const previous = router.options.history.state.back;
+    if (typeof previous === "string" && previous.split("#")[0] === "/")
+      router.back();
+    else void router.replace("/");
+  },
+);
 const error = ref("");
 const pending = ref(false);
+const confirmationError = ref("");
 let registrationKey = crypto.randomUUID();
 
 watch(
   () => props.kind,
   () => {
+    setupUserId.value = undefined;
     error.value = "";
+    confirmationError.value = "";
     pending.value = false;
     registrationKey = crypto.randomUUID();
   },
 );
 function resetKey() {
+  confirmationError.value = "";
   pending.value = false;
   registrationKey = crypto.randomUUID();
 }
 
 async function submit() {
+  if (busy.value) return;
   error.value = "";
   if (isRegister.value && password.value !== confirm.value) {
-    error.value = "пароли не совпадают.";
+    confirmationError.value = "пароли не совпадают.";
     return;
   }
   busy.value = true;
   try {
+    let registeredId: string | undefined;
     if (isRegister.value) {
       const result = await register(
         email.value.trim(),
@@ -46,9 +74,16 @@ async function submit() {
         pending.value = true;
         return;
       }
+      pending.value = false;
+      registeredId = result.value.userId;
     }
     await login(email.value.trim(), password.value);
-    await getCurrentUser();
+    const user = await getCurrentUser();
+    if (registeredId && registeredId === user.id) {
+      password.value = confirm.value = "";
+      setupUserId.value = registeredId;
+      return;
+    }
     await router.replace("/app");
   } catch (cause) {
     error.value = humanError(cause);
@@ -59,11 +94,12 @@ async function submit() {
 </script>
 
 <template>
-  <main class="auth-page">
+  <main class="auth-page" :class="{ 'setting-up': setupUserId }" v-on="swipe">
     <aside
       :class="['auth-scene', 'grain', { 'auth-scene-register': isRegister }]"
     >
       <RouterLink
+        tabindex="-1"
         class="brand brand-light"
         to="/"
         aria-label="андрюха, на главную"
@@ -80,15 +116,21 @@ async function submit() {
       />
     </aside>
     <section class="auth-content">
-      <RouterLink class="back-link" to="/"
+      <RouterLink v-if="!setupUserId" tabindex="-1" class="back-link" to="/"
         ><ArrowLeft :size="18" /> на главную</RouterLink
       >
-      <div class="auth-card">
+      <ProfileSetup
+        v-if="setupUserId"
+        :user-id="setupUserId"
+        @done="router.replace('/app')"
+      />
+      <div v-else class="auth-card">
         <h1>{{ isRegister ? "регистрация" : "вход" }}</h1>
         <form @submit.prevent="submit">
           <label class="field-label"
             >почта<input
               v-model="email"
+              data-ui-field="text"
               type="email"
               autocomplete="email"
               required
@@ -98,6 +140,7 @@ async function submit() {
           <label class="field-label"
             >пароль<input
               v-model="password"
+              data-ui-field="text"
               type="password"
               :autocomplete="isRegister ? 'new-password' : 'current-password'"
               :minlength="isRegister ? 8 : 1"
@@ -109,15 +152,35 @@ async function submit() {
           <label v-if="isRegister" class="field-label"
             >повтори пароль<input
               v-model="confirm"
+              data-ui-field="text"
+              :aria-invalid="!!confirmationError"
+              :aria-describedby="
+                confirmationError ? 'confirm-error' : undefined
+              "
+              @input="confirmationError = ''"
               type="password"
               autocomplete="new-password"
               required
           /></label>
+          <p
+            v-if="confirmationError"
+            id="confirm-error"
+            class="ui-field-error"
+            role="alert"
+          >
+            {{ confirmationError }}
+          </p>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
           <p v-if="pending" class="form-pending" role="status">
             аккаунт создаётся.
           </p>
-          <button type="submit" class="form-submit" :disabled="busy">
+          <button
+            tabindex="-1"
+            type="submit"
+            class="form-submit"
+            data-ui-button="primary"
+            :disabled="busy"
+          >
             {{
               busy
                 ? "подождите…"
@@ -130,11 +193,29 @@ async function submit() {
           </button>
         </form>
         <p class="auth-switch">
-          <RouterLink :to="isRegister ? '/login' : '/register'">{{
-            isRegister ? "войти" : "создать аккаунт"
-          }}</RouterLink>
+          <RouterLink
+            tabindex="-1"
+            :replace="mobileLayout.matches"
+            :to="isRegister ? '/login' : '/register'"
+            >{{ isRegister ? "войти" : "создать аккаунт" }}</RouterLink
+          >
         </p>
       </div>
     </section>
   </main>
 </template>
+
+<style scoped>
+.setting-up .auth-content {
+  padding-block: 24px;
+}
+@media (max-width: 780px) and (max-height: 720px) {
+  .setting-up .auth-scene {
+    min-height: 76px;
+    padding-block: 20px;
+  }
+  .setting-up .auth-content {
+    padding-block: 16px;
+  }
+}
+</style>

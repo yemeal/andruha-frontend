@@ -1,5 +1,6 @@
 import type { PublicProfile } from "../api";
 import type { Message } from "./http";
+import type { attachmentGroups } from "./media";
 import type { PendingMessage, ReceiptStatus } from "./session";
 
 export type HistoryMessage = {
@@ -11,6 +12,7 @@ export type HistoryMessage = {
   senderId?: string;
   pending?: PendingMessage;
   confirmed?: Message;
+  groups?: ReturnType<typeof attachmentGroups>;
   receiptStatus?: ReceiptStatus;
 };
 
