@@ -24,9 +24,10 @@ function thumbnailFrame(tile: HTMLElement, target: DOMRect) {
   const outline =
     tile instanceof HTMLImageElement
       ? tile
-      : parseFloat(getComputedStyle(album).borderTopLeftRadius)
-        ? album
-        : (tile.closest(".album-bubble") ?? album);
+      : (tile.closest(".shared-grid") ??
+        (parseFloat(getComputedStyle(album).borderTopLeftRadius)
+          ? album
+          : (tile.closest(".album-bubble") ?? album)));
   const bounds = outline.getBoundingClientRect();
   const style = getComputedStyle(outline);
   const corner = (dx: number, dy: number, radius: string) =>
@@ -102,7 +103,7 @@ export function animateMedia(
 ) {
   if (!mediaMotionEnabled()) return;
   const frame = dialog.querySelector<HTMLElement>(
-    ".photo-stage > img, .video-player",
+    ".photo-stage > img, .video-player, .photo-stage > .ui-skeleton",
   );
   if (!frame) return;
   const style = getComputedStyle(dialog);

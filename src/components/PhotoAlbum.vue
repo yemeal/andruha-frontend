@@ -8,13 +8,18 @@ import {
   Play,
   RotateCw,
 } from "@lucide/vue";
-import { ApiError } from "../api";
+import {
+  failedFrame,
+  loadFrame,
+  mediaFrame,
+  releaseFrame,
+  type MediaFrame,
+} from "../messaging/mediaFrame";
 import { photoLayout } from "../messaging/photoLayout";
 import { activeViewer } from "../ui/mediaTransition";
 import VideoPreview from "./VideoPreview.vue";
 import MediaViewer from "./MediaViewer.vue";
 import {
-  fileSize,
   saveAttachment,
   type Attachment,
   type AttachmentReader,
@@ -25,7 +30,6 @@ const props = defineProps<{
   messageId: string;
   photos: readonly Attachment[];
   read: AttachmentReader;
-  autoOpen?: boolean;
   capture?: (
     id: string,
     messageId: string,
@@ -33,18 +37,10 @@ const props = defineProps<{
     source: HTMLVideoElement | HTMLImageElement,
   ) => void;
 }>();
-const emit = defineEmits<{ closed: [] }>();
-type Tile = {
+type Tile = MediaFrame & {
   index: number;
-  item: Attachment;
-  video: boolean;
-  kind: "фото" | "видео";
   ratio: number;
   naturalWidth?: number;
-  url?: string;
-  blob?: Blob;
-  error?: string;
-  loading?: boolean;
 };
 
 const surface = ref<HTMLElement>();
@@ -53,12 +49,9 @@ const saveData = (
   navigator as Navigator & { connection?: { saveData?: boolean } }
 ).connection?.saveData;
 const tiles = ref<Tile[]>(
-  props.photos.map((item, index) => {
-    const video = item.mediaType.startsWith("video/");
-    return { index, item, video, kind: video ? "видео" : "фото", ratio: 0 };
-  }),
+  props.photos.map((item, index) => ({ ...mediaFrame(item), index, ratio: 0 })),
 );
-const hasVideo = tiles.value.some((tile) => tile.video);
+const hasVideo = tiles.value.some((tile) => tile.kind === "видео");
 const single = computed(() => tiles.value.length === 1);
 // Одна перестройка после декодирования всей группы. Кнопки сохраняют
 // свои индексы и DOM-узлы при смене рядов или колонок.
@@ -92,40 +85,19 @@ const thumbnail = computed(
 function release() {
   controller?.abort();
   controller = undefined;
-  for (const tile of tiles.value) {
-    if (tile.url) URL.revokeObjectURL(tile.url);
-    tile.url = undefined;
-    tile.blob = undefined;
-    tile.loading = false;
-  }
+  for (const tile of tiles.value) releaseFrame(tile);
 }
 
 async function load(tile: Tile) {
-  if (tile.loading || tile.url || !controller) return;
-  const { signal } = controller;
-  tile.error = undefined;
-  tile.loading = true;
-  try {
-    const blob = await props.read(
-      props.dialogId,
-      props.messageId,
-      tile.item.objectId,
-      signal,
-    );
-    if (signal.aborted || !blob) return;
-    tile.blob = blob;
-    tile.url = URL.createObjectURL(blob);
-  } catch (error) {
-    if (!signal.aborted) {
-      tile.ratio ||= 1;
-      tile.error =
-        error instanceof ApiError && [403, 404].includes(error.status)
-          ? tile.kind + " недоступно"
-          : "повторить";
-    }
-  } finally {
-    if (!signal.aborted) tile.loading = false;
-  }
+  if (!controller) return;
+  await loadFrame(
+    tile,
+    props.read,
+    props.dialogId,
+    props.messageId,
+    controller.signal,
+  );
+  if (tile.error) tile.ratio ||= 1;
 }
 
 function showVisible() {
@@ -133,7 +105,7 @@ function showVisible() {
   controller = new AbortController();
   const { signal } = controller;
   const queue = tiles.value.filter(
-    (tile) => !tile.error && !(saveData && tile.video),
+    (tile) => !tile.error && !(saveData && tile.kind === "видео"),
   );
   async function next() {
     while (!signal.aborted && queue.length) {
@@ -160,11 +132,8 @@ function photoLoaded(event: Event, tile: Tile) {
 }
 
 function failed(tile: Tile) {
-  if (!tile.url) return;
-  URL.revokeObjectURL(tile.url);
-  tile.url = undefined;
+  failedFrame(tile);
   tile.ratio ||= 1;
-  tile.error = "скачать " + tile.kind;
 }
 
 function open(tile: Tile) {
@@ -172,7 +141,7 @@ function open(tile: Tile) {
     if (tile.blob) return saveAttachment(tile.blob, tile.item);
     if (!controller) showVisible();
     void load(tile);
-    if (!tile.video && !props.autoOpen) return;
+    if (tile.kind !== "видео") return;
   }
   selected.value = tile.index;
   viewing.value = true;
@@ -187,14 +156,9 @@ function move(step: number) {
 function close() {
   viewing.value = false;
   if (!visible) release();
-  emit("closed");
 }
 
 onMounted(() => {
-  if (props.autoOpen) {
-    open(tiles.value[0]);
-    return;
-  }
   observer = new IntersectionObserver(
     ([entry]) => {
       visible = entry.isIntersecting;
@@ -215,7 +179,7 @@ onBeforeUnmount(() => {
   <div
     ref="surface"
     class="photo-album"
-    :class="{ single, 'single-video': single && hasVideo, gallery: autoOpen }"
+    :class="{ single, 'single-video': single && hasVideo }"
     :style="{
       '--album-ratio': layout.ratio,
       '--photo-width':
@@ -225,7 +189,7 @@ onBeforeUnmount(() => {
     }"
   >
     <button
-      v-for="tile in autoOpen ? [] : tiles"
+      v-for="tile in tiles"
       :key="tile.item.objectId"
       class="photo-tile"
       type="button"
@@ -238,11 +202,11 @@ onBeforeUnmount(() => {
         (tile.item.fileName || tile.index + 1)
       "
       :aria-busy="tile.loading"
-      :disabled="!tile.url && !tile.error && !tile.video"
+      :disabled="!tile.url && !tile.error && tile.kind !== 'видео'"
       @click.stop="open(tile)"
     >
       <VideoPreview
-        v-if="tile.url && tile.video"
+        v-if="tile.url && tile.kind === 'видео'"
         :src="tile.url"
         :single="single"
         :suspended="!!activeViewer"
@@ -263,49 +227,21 @@ onBeforeUnmount(() => {
         <RotateCw v-else :size="18" aria-hidden="true" />{{ tile.error }}
       </span>
       <span v-else-if="tile.loading" class="ui-skeleton" aria-hidden="true" />
-      <Play v-else-if="tile.video" :size="26" aria-hidden="true" />
+      <Play v-else-if="tile.kind === 'видео'" :size="26" aria-hidden="true" />
       <Image v-else :size="24" aria-hidden="true" />
     </button>
 
     <MediaViewer
       v-if="viewing"
       :kind="current.kind"
-      :src="current.url"
-      :label="current.item.fileName"
+      :attachment="current"
+      @retry="open(current)"
       :thumbnail="thumbnail"
       @closed="close"
       @move="move"
       @error="failed(current)"
       @frame="capture?.(dialogId, messageId, current.item.objectId, $event)"
     >
-      <template #header>
-        <div class="photo-info" aria-live="polite">
-          <strong class="attachment-name" dir="auto">{{
-            current.item.fileName || current.kind
-          }}</strong>
-          <span>{{ fileSize(current.item.sizeBytes) }}</span>
-        </div>
-        <button
-          type="button"
-          tabindex="-1"
-          data-ui-button="icon"
-          :aria-label="'скачать: ' + (current.item.fileName || current.kind)"
-          :disabled="!current.blob"
-          @click="current.blob && saveAttachment(current.blob, current.item)"
-        >
-          <Download :size="21" aria-hidden="true" />
-        </button>
-      </template>
-      <template v-if="current.error" #fallback>
-        <button
-          type="button"
-          tabindex="-1"
-          data-ui-button="secondary"
-          @click="open(current)"
-        >
-          {{ current.error }}
-        </button>
-      </template>
       <template v-if="!single" #footer>
         <button
           type="button"
@@ -401,24 +337,12 @@ onBeforeUnmount(() => {
 .single .photo-tile img {
   object-fit: contain;
 }
-.photo-album.gallery {
-  display: contents;
-}
 .photo-error {
   display: grid;
   justify-items: center;
   gap: 4px;
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-.photo-info {
-  flex: 1;
-  min-width: 0;
-  padding-left: 8px;
-}
-.photo-info span {
-  font-size: 12px;
-  opacity: 0.8;
 }
 .photo-count {
   min-width: 64px;

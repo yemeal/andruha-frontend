@@ -3,14 +3,23 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Image, Play } from "@lucide/vue";
 import type { SharedItem } from "../messaging/http";
 import type { createMessagingSession } from "../messaging/session";
-import PhotoAlbum from "./PhotoAlbum.vue";
+import MediaViewer from "./MediaViewer.vue";
+import {
+  failedFrame,
+  loadFrame,
+  mediaFrame,
+  releaseFrame,
+  type MediaFrame,
+} from "../messaging/mediaFrame";
 
 const props = defineProps<{
   dialogId: string;
   item: SharedItem;
   messaging: ReturnType<typeof createMessagingSession>;
 }>();
-const viewing = ref(false);
+const button = ref<HTMLButtonElement>();
+const current = ref<MediaFrame>();
+let reader: AbortController | undefined;
 const image = ref("");
 const video = computed(() =>
   props.item.attachment?.mediaType.startsWith("video/"),
@@ -33,20 +42,47 @@ async function refresh() {
 onMounted(refresh);
 onBeforeUnmount(() => {
   controller.abort();
+  close();
   if (image.value) URL.revokeObjectURL(image.value);
 });
-function capture(
-  id: string,
-  messageId: string,
-  objectId: string,
-  source: HTMLImageElement | HTMLVideoElement,
-) {
-  props.messaging.captureThumbnail(id, messageId, objectId, source, props.item);
+function open() {
+  const attachment = props.item.attachment;
+  if (!attachment || current.value) return;
+  current.value = mediaFrame(attachment);
+  reader = new AbortController();
+  load();
+}
+function load() {
+  if (!current.value || !reader) return;
+  void loadFrame(
+    current.value,
+    props.messaging.sharedReader(props.item),
+    props.dialogId,
+    props.item.messageId,
+    reader.signal,
+  );
+}
+function close() {
+  reader?.abort();
+  reader = undefined;
+  if (current.value) releaseFrame(current.value);
+  current.value = undefined;
+}
+function capture(source: HTMLImageElement | HTMLVideoElement) {
+  if (!current.value || image.value) return;
+  props.messaging.captureThumbnail(
+    props.dialogId,
+    props.item.messageId,
+    current.value.item.objectId,
+    source,
+    props.item,
+  );
   void refresh();
 }
 </script>
 <template>
   <button
+    ref="button"
     type="button"
     class="photo-tile"
     data-ui-button="icon"
@@ -56,7 +92,7 @@ function capture(
       (item.attachment?.fileName ?? '')
     "
     :title="item.attachment?.fileName"
-    @click="viewing = true"
+    @click="open"
   >
     <img v-if="image" :src="image" alt="" decoding="async" draggable="false" />
     <span v-if="video" class="play"
@@ -64,15 +100,16 @@ function capture(
     /></span>
     <Image v-else-if="!image" :size="22" aria-hidden="true" />
   </button>
-  <PhotoAlbum
-    v-if="viewing && item.attachment"
-    :dialog-id="dialogId"
-    :message-id="item.messageId"
-    :photos="[item.attachment]"
-    :read="messaging.sharedReader(item)"
-    :capture="capture"
-    auto-open
-    @closed="viewing = false"
+  <MediaViewer
+    v-if="current"
+    :kind="current.kind"
+    :attachment="current"
+    :thumbnail="button"
+    :poster="image"
+    @frame="capture"
+    @error="failedFrame(current)"
+    @retry="load"
+    @closed="close"
   />
 </template>
 <style scoped>

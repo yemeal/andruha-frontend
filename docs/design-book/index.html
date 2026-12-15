@@ -432,10 +432,12 @@
           </dl>
           <p class="note">
             Раскладку рассчитывает <code>src/messaging/photoLayout.ts</code>.
-            <code>src/components/PhotoAlbum.vue</code> отвечает за альбом,
-            <code>src/components/MessageText.vue</code> — за карточки ссылок.
-            Оба открывают фото и видео в <code>src/components/MediaViewer.vue</code>.
-            В альбоме можно скачать оригинал, а в карточке — открыть источник.
+            Фото и видео из альбомов, галереи профиля и карточек ссылок
+            открываются в <code>src/components/MediaViewer.vue</code>.
+            <code>PhotoAlbum.vue</code> и <code>SharedTile.vue</code> передают
+            нажатую плитку для анимации и позволяют скачать оригинал.
+            Если оригинал ещё загружается, из плитки раскрывается миниатюра.
+            В карточке ссылки <code>MessageText.vue</code> можно открыть источник.
             За видео в ленте отвечает <code>src/components/VideoPreview.vue</code>,
             за управление плеером — <code>src/components/VideoPlayer.vue</code>.
             Переход описан в <code>src/ui/mediaTransition.ts</code>.

@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { X } from "@lucide/vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import { Download, X } from "@lucide/vue";
+import { fileSize, saveAttachment } from "../messaging/media";
+import type { MediaFrame } from "../messaging/mediaFrame";
 import {
   activeViewer,
   animateMedia,
@@ -13,15 +22,24 @@ const props = defineProps<{
   src?: string;
   label?: string;
   thumbnail?: HTMLElement;
+  attachment?: MediaFrame;
+  poster?: string;
 }>();
 const emit = defineEmits<{
   closed: [];
   move: [step: -1 | 1];
   error: [];
+  retry: [];
   frame: [source: HTMLImageElement | HTMLVideoElement];
 }>();
 
+const src = computed(() => props.attachment?.url ?? props.src);
+const label = computed(
+  () => props.attachment?.item.fileName || props.label || props.kind,
+);
 const viewer = ref<HTMLDialogElement>();
+const openingPlaceholder = ref(false);
+let startFrame: number | undefined;
 let motion: ReturnType<typeof animateMedia>;
 let waitForFrame: number | undefined;
 const preparing = ref(false);
@@ -29,6 +47,8 @@ const closing = ref(false);
 
 function resetMotion() {
   window.clearTimeout(waitForFrame);
+  if (startFrame !== undefined) cancelAnimationFrame(startFrame);
+  openingPlaceholder.value = false;
   motion?.cancel();
   motion = undefined;
   preparing.value = false;
@@ -41,6 +61,7 @@ function transition(opening: boolean) {
   if (!dialog?.open) return;
   function finish() {
     motion = undefined;
+    openingPlaceholder.value = false;
     if (closing.value) dialog?.close();
   }
   if (tile) motion = animateMedia(dialog, tile, opening, finish);
@@ -111,21 +132,28 @@ function touchEnd(event: TouchEvent) {
   if (event.cancelable) event.preventDefault();
 }
 
-watch(
-  () => props.src,
-  () => {
-    if (!closing.value) resetMotion();
-  },
-);
+watch(src, (_, previous) => {
+  if (previous && !closing.value) resetMotion();
+});
 
 onMounted(() => {
   const dialog = viewer.value!;
   activeViewer.value = dialog;
-  preparing.value = !!props.src && !!props.thumbnail && mediaMotionEnabled();
+  preparing.value = !!props.thumbnail && mediaMotionEnabled();
   // Медленный декодер не должен блокировать закрытие и скачивание.
   if (preparing.value)
     waitForFrame = window.setTimeout(() => (preparing.value = false), 300);
   dialog.showModal();
+  if (preparing.value && !src.value) {
+    // Если оригинал в пути, раскрываем миниатюру или заглушку из той же плитки.
+    // Сохраняем её до конца перехода, даже если ответ пришёл во время анимации.
+    startFrame = requestAnimationFrame(() => {
+      if (!preparing.value || closing.value || src.value || !dialog.open)
+        return;
+      openingPlaceholder.value = true;
+      void frameReady();
+    });
+  }
 });
 
 onBeforeUnmount(() => {
@@ -152,7 +180,24 @@ onBeforeUnmount(() => {
     @click.self="dismiss"
   >
     <header>
-      <slot name="header" />
+      <template v-if="attachment">
+        <div class="photo-info" aria-live="polite">
+          <strong class="attachment-name" dir="auto">{{ label }}</strong>
+          <span>{{ fileSize(attachment.item.sizeBytes) }}</span>
+        </div>
+        <button
+          type="button"
+          tabindex="-1"
+          data-ui-button="icon"
+          :aria-label="'скачать: ' + label"
+          :disabled="!attachment.blob"
+          @click="
+            attachment.blob && saveAttachment(attachment.blob, attachment.item)
+          "
+        >
+          <Download :size="21" aria-hidden="true" />
+        </button>
+      </template>
       <button
         type="button"
         tabindex="-1"
@@ -177,20 +222,41 @@ onBeforeUnmount(() => {
     >
       <slot v-if="$slots.embed" name="embed" />
       <VideoPlayer
-        v-else-if="src && kind === 'видео'"
+        v-else-if="!openingPlaceholder && src && kind === 'видео'"
         :key="src"
         :src="src"
-        :label="label || kind"
+        :label="label"
         @ready="frameReady"
         @error="emit('error')"
       />
       <img
-        v-else-if="src"
+        v-else-if="!openingPlaceholder && src"
         :key="src"
         :src="src"
-        :alt="label || kind"
+        :alt="label"
         @load="photoReady"
         @error="emit('error')"
+      />
+      <template v-else-if="!openingPlaceholder && attachment?.error">
+        <button
+          type="button"
+          tabindex="-1"
+          data-ui-button="secondary"
+          @click="
+            attachment.blob
+              ? saveAttachment(attachment.blob, attachment.item)
+              : emit('retry')
+          "
+        >
+          {{ attachment.error }}
+        </button>
+      </template>
+      <img
+        v-else-if="poster"
+        :src="poster"
+        alt=""
+        class="pending-poster"
+        aria-hidden="true"
       />
       <slot v-else name="fallback">
         <span class="ui-skeleton" role="status">
@@ -241,6 +307,15 @@ onBeforeUnmount(() => {
 }
 .photo-viewer header {
   justify-content: flex-end;
+}
+.photo-info {
+  flex: 1;
+  min-width: 0;
+  padding-left: 8px;
+}
+.photo-info span {
+  font-size: 12px;
+  opacity: 0.8;
 }
 .photo-stage .ui-skeleton {
   inline-size: min(80vw, 65dvh);

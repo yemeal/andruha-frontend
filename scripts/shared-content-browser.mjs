@@ -127,6 +127,32 @@ const links = ["https://example.org/a_(b)", "https://www.example.ru/"].map(
     objectId: null,
   }),
 );
+async function checkTileZoom(page, tile, opening) {
+  const delta = await page.waitForFunction(
+    ({ button, opening }) => {
+      const zoom = document.getAnimations().find((a) => a.id === "media-zoom");
+      if (!zoom) return;
+      const frame = zoom.effect.target;
+      const at = zoom.currentTime;
+      zoom.currentTime = opening ? 0 : zoom.effect.getTiming().duration;
+      const small = frame.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      zoom.currentTime = at;
+      return [
+        small.left + small.width / 2 - box.left - box.width / 2,
+        small.top + small.height / 2 - box.top - box.height / 2,
+      ];
+    },
+    { button: await tile.elementHandle(), opening },
+    { timeout: 2000 },
+  );
+  const [dx, dy] = await delta.jsonValue();
+  assert.ok(Math.abs(dx) < 1 && Math.abs(dy) < 1, JSON.stringify({ dx, dy }));
+  await page.waitForFunction(
+    () => !document.getAnimations().some((a) => a.id === "media-zoom"),
+  );
+}
+
 let browser;
 try {
   browser = await chromium.launch({
@@ -214,6 +240,18 @@ try {
                       position: 25,
                       objectId: id(94),
                       attachment: { ...photos[0], objectId: id(94) },
+                    },
+                    {
+                      ...media[0],
+                      messageId: id(21),
+                      position: 24,
+                      objectId: id(95),
+                      attachment: {
+                        objectId: id(95),
+                        fileName: "ролик.mp4",
+                        mediaType: "video/mp4",
+                        sizeBytes: 1200,
+                      },
                     },
                   ]
                 : media;
@@ -318,10 +356,68 @@ try {
     );
     await panel.locator(".photo-tile").nth(6).waitFor();
     assert.deepEqual([calls.history, calls.tickets, calls.objects], counts);
-    await panel.locator(".photo-tile").nth(6).click();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const warm = panel.locator(".photo-tile").nth(4);
+    await warm.click();
+    await checkTileZoom(page, warm, true);
+    const viewer = panel.locator(".photo-viewer[open]");
+    await viewer.locator(".photo-stage img").waitFor();
+    assert.equal(await panel.locator(".photo-album").count(), 0);
+    assert.deepEqual([calls.history, calls.tickets, calls.objects], counts);
+    await page.keyboard.press("Escape");
+    await checkTileZoom(page, warm, false);
+    await viewer.waitFor({ state: "detached" });
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/fixture/" + id(94), async (route) => {
+      await gate;
+      await route.fallback();
+    });
+    const cold = panel.locator(".photo-tile").nth(6);
+    await cold.click();
+    try {
+      await checkTileZoom(page, cold, true);
+    } finally {
+      release();
+    }
     await panel.locator(".photo-viewer[open] .photo-stage img").waitFor();
+    const saving = page.waitForEvent("download");
+    await viewer.getByRole("button", { name: /скачать/ }).click();
+    assert.equal((await saving).suggestedFilename(), photos[0].fileName);
     await page.keyboard.press("Escape");
     await panel.locator(".photo-viewer[open]").waitFor({ state: "hidden" });
+    await cold.locator("img").waitFor();
+    await page.route("**/fixture/" + id(95), (route) => {
+      calls.objects++;
+      return route.fulfill({
+        contentType: "video/mp4",
+        body: Buffer.from(clip),
+      });
+    });
+    const movie = panel.locator(".photo-tile").nth(7);
+    await movie.click();
+    await checkTileZoom(page, movie, true);
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".shared-content .video-player video")
+          ?.currentTime > 0,
+    );
+    await viewer.getByRole("button", { name: "закрыть видео" }).click();
+    await viewer.waitFor({ state: "detached" });
+    await movie.locator("img").waitFor();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await warm.click();
+    await viewer.locator(".photo-stage img").waitFor();
+    assert.equal(
+      await page.evaluate(() =>
+        document.getAnimations().some((a) => a.id === "media-zoom"),
+      ),
+      false,
+    );
+    await page.keyboard.press("Escape");
+    await viewer.waitFor({ state: "detached" });
     await panel.getByRole("radio", { name: "файлы" }).check();
     await panel.getByText("отчёт.pdf").waitFor();
     await panel.getByRole("radio", { name: "ссылки" }).check();
@@ -341,8 +437,8 @@ try {
     assert.equal(calls.external, 0);
     assert.equal(calls.previews, 1);
     assert.equal(calls.history, counts[0]);
-    assert.equal(calls.tickets, counts[1] + 1);
-    assert.equal(calls.objects, counts[2] + 1);
+    assert.equal(calls.tickets, counts[1] + 2);
+    assert.equal(calls.objects, counts[2] + 2);
     const cover = await readFile(
       new URL("../public/group-cover-fox.webp", import.meta.url),
       { encoding: "base64" },
