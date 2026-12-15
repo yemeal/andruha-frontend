@@ -266,6 +266,14 @@ export async function getPublicProfile(
   return response.json();
 }
 
+export function usernameConflict(cause: unknown) {
+  return cause instanceof ApiError &&
+    cause.status === 409 &&
+    cause.message === "Username already taken"
+    ? "этот ник уже занят. попробуй другой."
+    : "";
+}
+
 export function humanError(error: unknown) {
   const fallback = "не удалось выполнить запрос. попробуйте ещё раз.";
   if (!(error instanceof ApiError)) return fallback;

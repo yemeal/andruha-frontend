@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { Search, X } from "@lucide/vue";
+import LoadingRows from "./LoadingRows.vue";
 import type { Message } from "../messaging/http";
 import type {
   SavedSearchRequest,
@@ -118,7 +119,9 @@ onUnmounted(stopWorker);
       <header class="saved-search-heading">
         <h2 id="saved-search-title">поиск в избранном</h2>
         <button
+          tabindex="-1"
           class="saved-search-close"
+          data-ui-button="icon"
           type="button"
           aria-label="закрыть поиск"
           @click="close"
@@ -131,7 +134,7 @@ onUnmounted(stopWorker);
         role="search"
         @submit.prevent="selectFirst"
       >
-        <label class="saved-search-field">
+        <label class="saved-search-field" data-ui-field="search">
           <Search :size="18" aria-hidden="true" />
           <span class="sr-only">текст сообщения</span>
           <input
@@ -151,22 +154,20 @@ onUnmounted(stopWorker);
       >
         история недоступна. повтори загрузку в чате.
       </p>
-      <p v-else-if="!ready" class="saved-search-status" role="status">
-        загружаем историю…
-      </p>
+      <LoadingRows v-else-if="!ready" label="загружаем историю" :count="2" />
       <div v-else-if="failed" class="saved-search-status">
         <p role="status">поиск сейчас недоступен.</p>
-        <button class="chat-action" type="button" @click="startWorker">
+        <button
+          tabindex="-1"
+          data-ui-button="secondary"
+          class="chat-action"
+          type="button"
+          @click="startWorker"
+        >
           повторить
         </button>
       </div>
-      <p
-        v-else-if="query.trim() && !result"
-        class="saved-search-status"
-        role="status"
-      >
-        ищем сообщения…
-      </p>
+      <LoadingRows v-else-if="query.trim() && !result" label="ищем сообщения" />
       <p
         v-else-if="result && !result.total"
         class="saved-search-status"
@@ -180,7 +181,11 @@ onUnmounted(stopWorker);
         </p>
         <ul class="saved-search-results" aria-label="результаты поиска">
           <li v-for="hit in result.hits" :key="hit.messageId">
-            <button type="button" @click="emit('select', hit.messageId)">
+            <button
+              tabindex="-1"
+              type="button"
+              @click="emit('select', hit.messageId)"
+            >
               <span class="saved-search-snippet">
                 {{ hit.before }}<mark v-if="hit.match">{{ hit.match }}</mark
                 >{{ hit.after }}
@@ -239,37 +244,13 @@ onUnmounted(stopWorker);
   height: 44px;
   flex: none;
   border: 0;
-  border-radius: 12px;
+  border-radius: 50%;
   color: var(--violet-dark);
-  background: var(--chat-soft);
-}
-.saved-search-field {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  min-height: 44px;
-  border: 1px solid var(--chat-field-border);
-  border-radius: 12px;
-  color: var(--violet-dark);
-}
-.saved-search-field:focus-within {
-  outline: 2px solid var(--violet-dark);
-  outline-offset: 2px;
+  background: var(--chat-glass-sheen), var(--chat-field);
+  box-shadow: var(--chat-glass-rim);
 }
 .saved-search-field svg {
   flex: none;
-}
-.saved-search-field input {
-  width: 100%;
-  min-width: 0;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  outline: none;
-  font: inherit;
-  color: var(--ink);
-  background: transparent;
 }
 .saved-search-status {
   margin: 0;
@@ -291,13 +272,12 @@ onUnmounted(stopWorker);
   min-height: 44px;
   padding: 9px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--chat-bubble-radius);
   background: transparent;
   color: inherit;
   text-align: start;
 }
-.saved-search-results button:hover,
-.saved-search-results button:focus-visible {
+.saved-search-results button:hover {
   background: var(--chat-hover);
 }
 .saved-search-snippet {

@@ -5,6 +5,7 @@ import { humanError, type PublicProfile } from "../api";
 import { avatarUrl, profileName } from "../messaging/presentation";
 import { useProfileLookup } from "../messaging/useProfileLookup";
 import ChatAvatar from "./ChatAvatar.vue";
+import LoadingRows from "./LoadingRows.vue";
 import ProfileName from "./ProfileName.vue";
 
 const props = defineProps<{
@@ -35,7 +36,7 @@ async function lookup() {
 <template>
   <form class="lookup-form" @submit.prevent="lookup">
     <label :for="inputId">ник пользователя</label>
-    <div>
+    <div data-ui-field="search">
       <span aria-hidden="true">@</span>
       <input
         :id="inputId"
@@ -46,12 +47,17 @@ async function lookup() {
         maxlength="33"
         required
       />
-      <button :disabled="busy || disabled" aria-label="искать по нику">
+      <button
+        tabindex="-1"
+        data-ui-button="icon"
+        :disabled="busy || disabled"
+        aria-label="искать по нику"
+      >
         <Search :size="19" />
       </button>
     </div>
   </form>
-  <p v-if="busy" class="messaging-notice" role="status">ищем…</p>
+  <LoadingRows v-if="busy" label="ищем пользователя" />
   <p v-if="failure" class="form-error" role="alert">
     {{ humanError(failure) }}
   </p>
@@ -78,6 +84,8 @@ async function lookup() {
       уже в списке участников.
     </p>
     <button
+      tabindex="-1"
+      data-ui-button="secondary"
       v-else
       class="chat-action"
       :disabled="disabled"
@@ -91,7 +99,7 @@ async function lookup() {
 .lookup-result {
   margin-top: 16px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--chat-bubble-radius);
   padding: 16px;
 }
 .lookup-person {

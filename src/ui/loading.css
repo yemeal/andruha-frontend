@@ -1,0 +1,68 @@
+.ui-skeleton {
+  display: inline-block;
+  vertical-align: middle;
+  block-size: 0.8em;
+  max-inline-size: 100%;
+  border-radius: 0.4em;
+  background: color-mix(in srgb, var(--ink, currentColor) 12%, transparent);
+  pointer-events: none;
+}
+.avatar-skeleton {
+  flex: none;
+  inline-size: var(--avatar-size, 44px);
+  block-size: var(--avatar-size, 44px);
+  border-radius: 50%;
+}
+.name-skeleton {
+  inline-size: 7em;
+}
+.preview-skeleton {
+  inline-size: 74%;
+  block-size: 10px;
+}
+.presence-skeleton {
+  inline-size: 6em;
+  block-size: 0.72em;
+}
+.loading-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 60px;
+}
+.loading-copy {
+  flex: 1;
+  min-inline-size: 0;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+.loading-row:nth-child(3n) .preview-skeleton {
+  inline-size: 48%;
+}
+.loading-row:nth-child(3n + 1) .name-skeleton {
+  inline-size: 55%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-skeleton {
+    animation:
+      load-appear 140ms 100ms both,
+      load-pulse 1100ms 240ms ease-in-out infinite alternate;
+  }
+  @keyframes load-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 0.95;
+    }
+  }
+  @keyframes load-pulse {
+    from {
+      opacity: 0.95;
+    }
+    to {
+      opacity: 0.55;
+    }
+  }
+}

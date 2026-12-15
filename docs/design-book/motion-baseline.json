@@ -1,0 +1,297 @@
+{
+  ".chat-action | transition": [
+    "background-color var(--chat-motion-fast) ease-out",
+    "border-color var(--chat-motion-fast) ease-out"
+  ],
+  ".chat-info-column | transition": [
+    "inline-size var(--chat-motion-panel) var(--chat-motion-panel-spring)"
+  ],
+  ".chat-info-desktop-leave-active | transition": [
+    "visibility 0s var(--chat-motion-panel)"
+  ],
+  ".chat-info-enter-active,.chat-info-leave-active | transition": [
+    "transform var(--chat-motion-panel) var(--chat-motion-panel-spring)"
+  ],
+  ".chat-item | transition": ["background-color 180ms ease-out"],
+  ".chat-item-ripple | animation": ["chat-item-ripple 440ms ease-out both"],
+  ".chat-item.chat-item-move | transition": [
+    "transform 180ms var(--chat-motion-spring)",
+    "background-color 180ms ease-out"
+  ],
+  ".chat-list-progress svg | animation": [
+    "chat-list-spin 900ms linear infinite"
+  ],
+  ".chat-modal-enter-active | --chat-modal-ease": [
+    "var(--chat-motion-panel-spring)"
+  ],
+  ".chat-modal-leave-active | --chat-modal-ease": [
+    "cubic-bezier(0.68,-0.095,0.77,0.35)"
+  ],
+  ".composer > button | transition": [
+    "background-color 160ms ease-out",
+    "opacity 160ms ease-out",
+    "transform 160ms var(--chat-motion-spring)"
+  ],
+  ".composer | transition": ["border-color 180ms ease-out"],
+  ".dialogue-card | transition": ["transform 220ms ease"],
+  ".dialogue-card.is-dragging | transition": ["none"],
+  ".dialogue-choice | transition": ["transform 180ms", "background 180ms"],
+  ".dialogue-result button | transition": ["background 0.2s", "transform 0.2s"],
+  ".field-label input,.field-label textarea,.field-label select | transition": [
+    "border-color 0.2s",
+    "background 0.2s"
+  ],
+  ".form-submit | transition": ["background 0.2s"],
+  ".fox-note | animation": ["note-wiggle 6s ease-in-out infinite"],
+  ".fox-target | transition": ["filter 0.2s", "scale 0.2s"],
+  ".fox-target::before | transition": [
+    "background 0.2s",
+    "border-color 0.2s",
+    "opacity 0.2s"
+  ],
+  ".game-snack | transition": [
+    "left var(--travel-duration,0ms) linear",
+    "top var(--travel-duration,0ms) linear",
+    "opacity 0.3s",
+    "transform 0.3s"
+  ],
+  ".group-cover img | animation": [
+    "cover-fox-in 340ms var(--chat-motion-ease) both"
+  ],
+  ".header-login | transition": ["opacity 0.2s"],
+  ".header-register | transition": ["transform 0.2s", "box-shadow 0.2s"],
+  ".hero-fox | animation": ["float-fox 5.8s ease-in-out infinite"],
+  ".history-end-button | animation": [
+    "chat-content-in var(--chat-motion-fast) ease-out both"
+  ],
+  ".history-entry[data-confirmed].message-remove-leave-active | transition": [
+    "opacity 180ms ease-out",
+    "transform 180ms ease-out"
+  ],
+  ".meme-dust | transition": ["opacity 0.7s ease"],
+  ".meme-image | transition": ["filter 0.85s ease", "transform 0.85s ease"],
+  ".message-actions:popover-open | animation": [
+    "chat-content-in var(--chat-motion-fast) ease-out"
+  ],
+  ".messenger .conversation-messages | animation": [
+    "chat-history-in var(--chat-motion-history) var(--chat-motion-ease) both"
+  ],
+  ".messenger :is(.confirmation-dialog,.saved-search-dialog)[open] | animation": [
+    "chat-dialog-in var(--chat-motion-dialog) var(--chat-motion-ease) both"
+  ],
+  ".messenger :is(.confirmation-dialog,.saved-search-dialog)[open]::backdrop | animation": [
+    "chat-fade-in var(--chat-motion-fast) ease-out both"
+  ],
+  ".messenger | --chat-motion-control": ["320ms"],
+  ".messenger | --chat-motion-dialog": ["240ms"],
+  ".messenger | --chat-motion-ease": ["cubic-bezier(0.25,0.54,0.36,1)"],
+  ".messenger | --chat-motion-fast": ["120ms"],
+  ".messenger | --chat-motion-history": ["180ms"],
+  ".messenger | --chat-motion-page": ["320ms"],
+  ".messenger | --chat-motion-panel": ["290ms"],
+  ".messenger | --chat-motion-panel-spring": [
+    "cubic-bezier(0.23,0.65,0.32,1.095)"
+  ],
+  ".messenger | --chat-motion-spring": ["cubic-bezier(0.25,0.54,0.36,1.11)"],
+  ".modal-backdrop:is(.chat-modal-enter-active,.chat-modal-leave-active) | transition": [
+    "background-color var(--chat-motion-panel) ease"
+  ],
+  ".new-chat-dialog:is( .chat-modal-enter-active,.chat-modal-leave-active )::backdrop | transition": [
+    "opacity var(--chat-motion-panel) ease"
+  ],
+  ".new-chat-dialog:is(.chat-modal-enter-active,.chat-modal-leave-active),:is(.chat-modal-enter-active,.chat-modal-leave-active) > .modal-card | transition": [
+    "transform var(--chat-motion-panel) var(--chat-modal-ease)"
+  ],
+  ".pill-button | transition": ["background 0.2s", "transform 0.2s"],
+  ".primary-cta,.closing-button | transition": [
+    "transform 0.25s",
+    "box-shadow 0.25s"
+  ],
+  ".receipt-icon-enter-active,.receipt-icon-leave-active | transition": [
+    "opacity 135ms ease-out",
+    "transform 180ms var(--chat-motion-spring)"
+  ],
+  ".reveal | transition": [
+    "opacity 0.75s ease",
+    "transform 0.75s cubic-bezier(0.2,0.7,0.2,1)"
+  ],
+  ".scroll-cue svg | animation": ["scroll-bob 2s ease-in-out infinite"],
+  ".segmented-option | transition": ["color var(--chat-motion-fast) ease-out"],
+  ".segmented-selection | transition": [
+    "transform var(--chat-motion-control) var(--chat-motion-spring)"
+  ],
+  ".site-links a,.site-links button | transition": ["opacity 0.2s"],
+  ".snack-art .beetle-frame | animation": [
+    "beetle-walk 0.54s steps(1,end) infinite"
+  ],
+  ".snack-art .beetle-frame-three | animation-delay": ["-0.18s"],
+  ".snack-art .beetle-frame-two | animation-delay": ["-0.36s"],
+  ".snack-art | transition": ["transform 0.25s"],
+  ".typing-avatar-enter-active,.typing-avatar-leave-active,.typing-avatar-move | transition": [
+    "opacity 180ms ease",
+    "transform 180ms ease"
+  ],
+  ".typing-dot | animation": ["typing-dot-wave 1400ms ease-in-out infinite"],
+  ".typing-dot:nth-child(2) | animation-delay": ["160ms"],
+  ".typing-dot:nth-child(3) | animation-delay": ["320ms"],
+  ".typing-drop-enter-active | animation": ["typing-drop-in 300ms both"],
+  ".typing-drop-leave-active | animation": ["typing-drop-out 200ms both"],
+  ".typing-list-dots | animation": [
+    "typing-list-dots 1350ms steps(1,end) infinite"
+  ],
+  "@keyframes beetle-walk > 0%,32.9% | opacity": ["1"],
+  "@keyframes beetle-walk > 33%,100% | opacity": ["0"],
+  "@keyframes chat-content-in > 78% | transform": ["translateY(-2px)"],
+  "@keyframes chat-content-in > from | transform": ["translateY(4px)"],
+  "@keyframes chat-dialog-in > 78% | animation-timing-function": [
+    "ease-in-out"
+  ],
+  "@keyframes chat-dialog-in > 78% | transform": ["translateY(-4px)"],
+  "@keyframes chat-dialog-in > from | transform": ["translateY(12px)"],
+  "@keyframes chat-fade-in > from | opacity": ["0"],
+  "@keyframes chat-history-in > 78% | animation-timing-function": [
+    "ease-in-out"
+  ],
+  "@keyframes chat-history-in > 78% | transform": ["translateY(-3px)"],
+  "@keyframes chat-history-in > from | transform": ["translateY(6px)"],
+  "@keyframes chat-item-ripple > 50% | opacity": ["0.7"],
+  "@keyframes chat-item-ripple > from | opacity": ["1"],
+  "@keyframes chat-item-ripple > from | transform": [
+    "translate(-50%,-50%) scale(0)"
+  ],
+  "@keyframes chat-item-ripple > to | opacity": ["0"],
+  "@keyframes chat-item-ripple > to | transform": [
+    "translate(-50%,-50%) scale(1)"
+  ],
+  "@keyframes chat-list-spin > to | transform": ["rotate(1turn)"],
+  "@keyframes chat-theme-reveal > from | clip-path": [
+    "circle(0 at var(--chat-theme-origin))"
+  ],
+  "@keyframes chat-theme-reveal > to | clip-path": [
+    "circle(var(--chat-theme-radius) at var(--chat-theme-origin))"
+  ],
+  "@keyframes cover-fox-in > from | transform": [
+    "translate(8px,6px) scale(0.96)"
+  ],
+  "@keyframes float-fox > 0%,100% | transform": ["translateY(0)"],
+  "@keyframes float-fox > 50% | transform": ["translateY(-15px)"],
+  "@keyframes note-wiggle > 0%,100% | transform": ["rotate(7deg)"],
+  "@keyframes note-wiggle > 50% | transform": ["rotate(3deg)"],
+  "@keyframes scroll-bob > 0%,100% | transform": ["translateY(0)"],
+  "@keyframes scroll-bob > 50% | transform": ["translateY(6px)"],
+  "@keyframes typing-dot-wave > 0%,60%,100% | opacity": ["0.6"],
+  "@keyframes typing-dot-wave > 0%,60%,100% | transform": ["translateY(0)"],
+  "@keyframes typing-dot-wave > 30% | opacity": ["1"],
+  "@keyframes typing-dot-wave > 30% | transform": ["translateY(-2px)"],
+  "@keyframes typing-drop-in > 0% | opacity": ["0"],
+  "@keyframes typing-drop-in > 0% | transform": ["scale(0.52,0.65)"],
+  "@keyframes typing-drop-in > 100% | opacity": ["1"],
+  "@keyframes typing-drop-in > 100% | transform": ["scale(1)"],
+  "@keyframes typing-drop-in > 58% | opacity": ["1"],
+  "@keyframes typing-drop-in > 58% | transform": ["scale(1.09,1.06)"],
+  "@keyframes typing-drop-in > 79% | transform": ["scale(0.97)"],
+  "@keyframes typing-drop-out > 0% | opacity": ["1"],
+  "@keyframes typing-drop-out > 0% | transform": ["scale(1)"],
+  "@keyframes typing-drop-out > 100% | opacity": ["0"],
+  "@keyframes typing-drop-out > 100% | transform": ["scale(0.54,0.68)"],
+  "@keyframes typing-drop-out > 26% | opacity": ["1"],
+  "@keyframes typing-drop-out > 26% | transform": ["scale(1.06,1.04)"],
+  "@keyframes typing-list-dots > 0% | clip-path": ["inset(0 66.667% 0 0)"],
+  "@keyframes typing-list-dots > 33.333% | clip-path": ["inset(0 33.333% 0 0)"],
+  "@keyframes typing-list-dots > 66.667%,100% | clip-path": ["inset(0)"],
+  "@media (max-width: 780px),(pointer: coarse) and (max-width: 1024px) and (max-height: 500px) > .chat-info-desktop-leave-active | transition": [
+    "none"
+  ],
+  "@media (max-width: 780px),(pointer: coarse) and (max-width: 1024px) and (max-height: 500px) > .messenger .chat-info-column,.messenger.has-info .chat-info-column | transition": [
+    "none"
+  ],
+  "@media (max-width: 780px),(pointer: coarse) and (max-width: 1024px) and (max-height: 500px) > .messenger .chat-main | transition-delay": [
+    "0s"
+  ],
+  "@media (max-width: 780px),(pointer: coarse) and (max-width: 1024px) and (max-height: 500px) > .messenger .chat-main,.messenger .chat-sidebar | transition": [
+    "transform var(--chat-motion-page) var(--chat-motion-spring)",
+    "visibility 0s var(--chat-motion-page)"
+  ],
+  "@media (max-width: 780px),(pointer: coarse) and (max-width: 1024px) and (max-height: 500px) > .messenger .conversation-messages | animation": [
+    "none"
+  ],
+  "@media (max-width: 780px),(pointer: coarse) and (max-width: 1024px) and (max-height: 500px) > .messenger:not(.has-chat) .chat-sidebar,.messenger.has-chat .chat-main | transition-delay": [
+    "0s"
+  ],
+  "@media (min-width: 781px) and (max-width: 1080px) > .messenger .chat-sidebar | transition": [
+    "margin-inline-start var(--chat-motion-panel) var(--chat-motion-panel-spring)",
+    "opacity var(--chat-motion-fast) ease-out"
+  ],
+  "@media (prefers-reduced-motion: reduce) > *,*:before,*:after | animation": [
+    "none !important"
+  ],
+  "@media (prefers-reduced-motion: reduce) > *,*:before,*:after | transition": [
+    "none !important"
+  ],
+  "@media (prefers-reduced-motion: reduce) > .dialogue-card,.dialogue-choice | transition": [
+    "none"
+  ],
+  "@media (prefers-reduced-motion: reduce) > .meme-image,.meme-dust | transition": [
+    "none"
+  ],
+  "@media (prefers-reduced-motion: reduce) > .messenger dialog::backdrop | animation": [
+    "none !important"
+  ],
+  "@media (prefers-reduced-motion: reduce) > .messenger dialog::backdrop | transition": [
+    "none !important"
+  ],
+  "@media (prefers-reduced-motion: reduce) > .typing-avatar-enter-active,.typing-avatar-leave-active,.typing-avatar-move | transition": [
+    "none"
+  ],
+  "@media (prefers-reduced-motion: reduce) > .typing-dot | animation": ["none"],
+  "@media (prefers-reduced-motion: reduce) > .typing-drop-enter-active,.typing-drop-leave-active | animation": [
+    "none"
+  ],
+  "@media (prefers-reduced-motion: reduce) > .typing-list-dots | animation": [
+    "none"
+  ],
+  "@media (prefers-reduced-motion: reduce) > html:has(.is-appearance-transition)::view-transition-new(root) | animation": [
+    "none !important"
+  ],
+  "@media (width > 1080px) > .messenger .conversation-messages | transition": [
+    "--chat-history-wrap-width 0s var(--chat-motion-panel)"
+  ],
+  "@media (width > 1080px) > .messenger.has-info .conversation-messages | transition-delay": [
+    "0s"
+  ],
+  "@media (width > 1080px) > .messenger:has(.chat-info-sheet) .chat-sidebar:not(:active) | transition": [
+    "width var(--chat-motion-panel) var(--chat-motion-panel-spring)"
+  ],
+  "JS | Lenis": [
+    "{\n    duration: 1.18,\n    smoothWheel: true,\n    wheelMultiplier: 0.85,\n}"
+  ],
+  "JS | animate": [
+    "[\n    { height: `${previousHeight}px`, easing },\n    { height: `${overshoot}px`, offset: 0.78, easing: \"ease-in-out\" },\n    { height: `${height}px` },\n], { duration }",
+    "[\n    { opacity: 0.85, transform: \"translateY(6px)\", easing },\n    {\n        opacity: 1,\n        transform: \"translateY(-3px)\",\n        offset: 0.75,\n        easing: \"ease-in-out\",\n    },\n    { opacity: 1, transform: \"none\" },\n], { duration }",
+    "[\n    { transform: \"none\" },\n    { transform: \"translate(5px, -4px) rotate(-8deg)\", offset: 0.42 },\n    { transform: \"translate(-1px, 1px)\", offset: 0.82 },\n    { transform: \"none\" },\n], {\n    id: \"send-plane\",\n    duration: 190,\n    easing: \"cubic-bezier(0.2, 0.8, 0.22, 1)\",\n}",
+    "[\n    { opacity: 0.6, transform: \"translateY(10px) scale(0.97)\" },\n    { opacity: 1, transform: \"translateY(-2px)\", offset: 0.78 },\n    { opacity: 1, transform: \"translateY(0) scale(1)\" },\n], { duration: 230, easing: \"cubic-bezier(0.2, 0.85, 0.25, 1)\" }",
+    "[\n    { transform: \"none\" },\n    {\n        transform: `translate(${x}px, ${y}px) scale(${to.width / from.width}, ${to.height / from.height})`,\n    },\n], {\n    duration,\n    easing: style.getPropertyValue(spring).trim(),\n    fill: \"forwards\",\n}"
+  ],
+  "JS | requestAnimationFrame": ["animate", "animate", "tick", "tick"],
+  "JS | startViewTransition": ["update"],
+  "Vue | Transition": [
+    "name=receipt-icon",
+    "bind:name=isMobile ? 'chat-info' : 'chat-info-desktop'",
+    "bind:css=!reducedMotion.matches | name=chat-modal"
+  ],
+  "Vue | TransitionGroup": [
+    "bind:move-class=!search.trim() && (!isMobile || !activeId) ? 'chat-item-move' : undefined"
+  ],
+  "Vue | component": [
+    "bind:=virtual ? {} : { name: 'message-remove' } | bind:is=virtual ? 'div' : TransitionGroup"
+  ],
+  "button.chat-summary .chat-avatar | transition": [
+    "transform 190ms var(--chat-motion-spring)"
+  ],
+  "html:has(.is-appearance-transition)::view-transition-group(root),html:has(.is-appearance-transition)::view-transition-old(root) | animation": [
+    "none"
+  ],
+  "html:has(.is-appearance-transition)::view-transition-new(root) | animation": [
+    "chat-theme-reveal 480ms ease-out both"
+  ]
+}

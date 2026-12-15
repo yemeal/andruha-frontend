@@ -8,14 +8,44 @@ const props = defineProps<{
   identity: string;
   src?: string;
   kind?: "group" | "saved";
+  online?: boolean;
+  avatarObjectId?: string | null;
+  readGroupAvatar?: (id: string, signal: AbortSignal) => Promise<Blob>;
 }>();
+const surface = ref<HTMLElement>();
+const avatarUrl = ref("");
+const source = computed(() => avatarUrl.value || props.src);
 const photo = ref<HTMLImageElement>();
 const photoReady = ref(false);
+watch(source, () => {
+  photoReady.value = false;
+});
 watch(
-  () => props.src,
-  () => {
-    photoReady.value = false;
+  [surface, () => props.avatarObjectId, () => props.identity],
+  ([element, objectId, id], _, cleanup) => {
+    const load = props.readGroupAvatar;
+    if (!element || !objectId || !load) return;
+    const controller = new AbortController();
+    const observer = new IntersectionObserver(async ([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      try {
+        const blob = await load(id, controller.signal);
+        if (!controller.signal.aborted)
+          avatarUrl.value = URL.createObjectURL(blob);
+      } catch {
+        // Initials stay visible while the group photo is unavailable.
+      }
+    });
+    observer.observe(element);
+    cleanup(() => {
+      observer.disconnect();
+      controller.abort();
+      if (avatarUrl.value) URL.revokeObjectURL(avatarUrl.value);
+      avatarUrl.value = "";
+    });
   },
+  { flush: "post" },
 );
 function updatePhotoReady(event: Event) {
   if (event.currentTarget === photo.value)
@@ -32,19 +62,24 @@ const initials = computed(() => {
 </script>
 
 <template>
-  <span :class="['chat-avatar', 'tone-' + tone, kind]" aria-hidden="true">
+  <span
+    ref="surface"
+    :class="['chat-avatar', 'tone-' + tone, kind]"
+    aria-hidden="true"
+  >
     <Bookmark v-if="kind === 'saved'" :size="20" />
     <span v-else>{{ initials }}</span>
     <img
-      v-if="src"
-      :key="src"
+      v-if="source"
+      :key="source"
       ref="photo"
-      :src="src"
+      :src="source"
       :class="{ 'photo-ready': photoReady }"
       alt=""
       @load="updatePhotoReady"
       @error="updatePhotoReady"
     />
+    <span v-if="online" class="avatar-online-dot"></span>
   </span>
 </template>
 
@@ -110,6 +145,5 @@ const initials = computed(() => {
 }
 .group {
   background: hsl(var(--group-hue, 250) 38% 36%);
-  border-radius: 31%;
 }
 </style>

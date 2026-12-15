@@ -1,0 +1,40 @@
+.presence-label {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.presence-label[data-online] {
+  color: var(--presence-online, #17684d);
+}
+
+[data-theme="dark"] {
+  --presence-online: #90e2b1;
+}
+
+.presence-label[data-online]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+}
+
+.avatar-online-dot {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  box-sizing: content-box;
+  inline-size: 8px;
+  block-size: 8px;
+  border: 2px solid var(--chat-surface, var(--surface));
+  border-radius: 50%;
+  background-color: var(--presence-online, #17684d);
+}

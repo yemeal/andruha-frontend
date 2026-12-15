@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { shallowReactive } from "vue";
 
 import type { TypingFrame } from "./realtime";
 
@@ -7,12 +7,20 @@ const REFRESH_INTERVAL = 3000;
 const IDLE_TIMEOUT = 4000;
 const MAX_TTL = 5000;
 const MAX_PEER_LEASES = 32;
+type Lease = { userId: string; expiresAt: number };
 
 export function createTyping(
-  publish: (type: TypingFrame, dialogId: string | null) => boolean,
+  publish: (
+    type: TypingFrame,
+    dialogId: string | null,
+    includeList?: boolean,
+    groupRevision?: number,
+  ) => boolean,
 ) {
-  const peerTyping = ref(false);
-  const peerLeases = new Map<string, number>();
+  const usersByDialog = shallowReactive(new Map<string, readonly string[]>());
+  const leasesByDialog = new Map<string, Map<string, Lease>>();
+  let watchingList = false;
+  let groupRevision: number | undefined;
   let dialogId: string | null = null;
   let watchedDialog: string | null = null;
   let watchTimer: number | undefined;
@@ -26,13 +34,33 @@ export function createTyping(
     window.clearTimeout(expiryTimer);
     const now = performance.now();
     let nearest = Infinity;
-    for (const [lease, expires] of peerLeases) {
-      if (expires <= now) peerLeases.delete(lease);
-      else nearest = Math.min(nearest, expires);
+    for (const [id, leases] of leasesByDialog) {
+      const users = new Set<string>();
+      for (const [leaseId, { userId, expiresAt }] of leases) {
+        if (expiresAt <= now) leases.delete(leaseId);
+        else {
+          users.add(userId);
+          nearest = Math.min(nearest, expiresAt);
+        }
+      }
+      if (users.size === 0) {
+        leasesByDialog.delete(id);
+        usersByDialog.delete(id);
+      } else {
+        const next = [...users];
+        const previous = usersByDialog.get(id);
+        if (
+          previous?.length !== next.length ||
+          next.some((userId, index) => userId !== previous[index])
+        )
+          usersByDialog.set(id, next);
+      }
     }
-    peerTyping.value = peerLeases.size > 0;
-    if (peerTyping.value)
-      expiryTimer = window.setTimeout(updateIndicator, nearest - now);
+    if (Number.isFinite(nearest))
+      expiryTimer = window.setTimeout(
+        updateIndicator,
+        Math.ceil(nearest - now),
+      );
   }
 
   function start() {
@@ -52,27 +80,40 @@ export function createTyping(
     published = false;
   }
 
-  function select(next: string | null) {
-    if (next === dialogId) return;
+  function select(next: string | null, includeList = false, revision?: number) {
+    const listChanged = includeList !== watchingList;
+    if (next === dialogId && !listChanged && revision === groupRevision) return;
     stop();
     window.clearTimeout(watchTimer);
-    peerLeases.clear();
-    updateIndicator();
+    if (!includeList) {
+      leasesByDialog.clear();
+      usersByDialog.clear();
+      window.clearTimeout(expiryTimer);
+    } else if (dialogId && groupRevision !== undefined) {
+      leasesByDialog.delete(dialogId);
+      updateIndicator();
+      usersByDialog.delete(dialogId);
+    }
     lastStart = -Infinity;
     dialogId = next;
+    watchingList = includeList;
+    groupRevision = revision;
     if (!next) {
-      if (watchedDialog) publish("typing.watch.v1", null);
+      if (watchedDialog || listChanged)
+        publish("typing.watch.v1", null, includeList);
       watchedDialog = null;
       return;
     }
     watchTimer = window.setTimeout(() => {
-      watchedDialog = publish("typing.watch.v1", next) ? next : null;
+      watchedDialog = publish("typing.watch.v1", next, includeList, revision)
+        ? next
+        : null;
       if (composing) start();
     }, WATCH_DELAY);
   }
 
   return {
-    peerTyping,
+    usersByDialog,
     select,
     stop,
     input(hasText: boolean) {
@@ -87,25 +128,31 @@ export function createTyping(
     },
     receive(payload: {
       dialogId?: string;
+      userId: string;
       leaseId?: string;
       state?: string;
       expiresInMs?: number;
     }) {
-      const { dialogId: target, leaseId, state, expiresInMs } = payload;
-      if (target !== dialogId || !leaseId) return;
-      if (state === "STOPPED") peerLeases.delete(leaseId);
-      else if (
+      const { dialogId: target, userId, leaseId, state, expiresInMs } = payload;
+      if (!target || (!watchingList && target !== dialogId) || !leaseId) return;
+      const leases = leasesByDialog.get(target);
+      if (state === "STOPPED") {
+        if (leases?.get(leaseId)?.userId !== userId) return;
+        leases.delete(leaseId);
+      } else if (
         state === "STARTED" &&
         typeof expiresInMs === "number" &&
         Number.isFinite(expiresInMs) &&
         expiresInMs > 0 &&
-        (peerLeases.has(leaseId) || peerLeases.size < MAX_PEER_LEASES)
+        (!leases || leases.has(leaseId) || leases.size < MAX_PEER_LEASES)
       ) {
-        peerLeases.set(
-          leaseId,
-          performance.now() + Math.min(expiresInMs, MAX_TTL),
-        );
-      }
+        const active = leases ?? new Map<string, Lease>();
+        active.set(leaseId, {
+          userId,
+          expiresAt: performance.now() + Math.min(expiresInMs, MAX_TTL),
+        });
+        if (!leases) leasesByDialog.set(target, active);
+      } else return;
       updateIndicator();
     },
   };

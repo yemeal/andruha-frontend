@@ -8,7 +8,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { RouterLink, useRouter } from "vue-router";
+import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
 import {
   ArrowDown,
   ArrowLeft,
@@ -16,13 +16,14 @@ import {
   CheckCheck,
   Clock,
   Copy,
+  FileUp,
   LoaderCircle,
   Pencil,
   SquarePen,
   Search,
-  Settings2,
   Trash2,
   Users,
+  UsersRound,
   X,
 } from "@lucide/vue";
 import {
@@ -34,12 +35,16 @@ import {
   humanError,
   logout,
   updateMyProfile,
+  usernameConflict,
   type CurrentUser,
   type Profile,
   type PublicProfile,
   type Theme,
 } from "../api";
 import { createAppearanceSettings } from "../appearance";
+import { parseUsername } from "../username";
+import { motionMilliseconds } from "../ui/motion";
+import { backSwipe, mobileLayout, useMobileBack } from "../ui/mobileNavigation";
 import {
   MAX_MESSAGE_LENGTH,
   messagesError,
@@ -53,12 +58,29 @@ import {
   createMessagingSession,
   type ReceiptStatus,
 } from "../messaging/session";
+import {
+  attachmentGroups,
+  attachmentSummary,
+  pastedFiles,
+  prepareUploads,
+  type MediaUpload,
+} from "../messaging/media";
+import type { UploadChoice } from "../messaging/uploads";
+import AttachmentPicker from "../components/AttachmentPicker.vue";
 import ChatInfoPanel from "../components/ChatInfoPanel.vue";
+import MessageText from "../components/MessageText.vue";
 import ChatAvatar from "../components/ChatAvatar.vue";
+import LoadingRows from "../components/LoadingRows.vue";
 import ConversationHistoryList from "../components/ConversationHistoryList.vue";
+import MessageAttachment from "../components/MessageAttachment.vue";
 import NewChatDialog from "../components/NewChatDialog.vue";
+import PresenceLabel from "../components/PresenceLabel.vue";
 import ProfileName from "../components/ProfileName.vue";
 import SavedSearchDialog from "../components/SavedSearchDialog.vue";
+import TypingBubble from "../components/TypingBubble.vue";
+import UploadConfirmation from "../components/UploadConfirmation.vue";
+import UploadProgress from "../components/UploadProgress.vue";
+import PhotoAlbum from "../components/PhotoAlbum.vue";
 import SegmentedControl from "../components/SegmentedControl.vue";
 import {
   avatarUrl,
@@ -102,9 +124,11 @@ type Chat = {
   time?: string;
   subtitle?: string;
   group?: boolean;
+  avatarObjectId?: string | null;
 };
 const user = ref<CurrentUser | null>(null);
 const profile = ref<Profile | null>(null);
+const profileLoading = ref(true);
 const sessionLoading = ref(true);
 const sessionError = ref("");
 const screen = new AbortController();
@@ -137,11 +161,9 @@ colorScheme.addEventListener(
   { signal: screen.signal },
 );
 watch(selectedAppearance, showAppearance);
-const mobileLayout = window.matchMedia(
-  "(max-width: 780px), (pointer: coarse) and (max-width: 1024px) and (max-height: 500px)",
-);
 const compactLayout = window.matchMedia("(max-width: 1080px)");
 const isMobile = ref(mobileLayout.matches);
+const leavingChat = ref(false);
 const isCompact = ref(compactLayout.matches);
 const messengerViewport = ref<HTMLElement | null>(null);
 const messaging = createMessagingSession(expireSession);
@@ -150,15 +172,65 @@ const {
   activeFeed,
   dialogList,
   peerTyping,
+  typingUsers,
+  listPresenceAvailable,
+  onlinePeers,
+  watchListPresence,
+  presenceActivities,
+  presencePending,
+  presenceClock,
   groups,
   groupOperations,
   accessNotice,
   listLoading,
   listProblem,
   syncProblem,
+  connecting,
+  syncing,
 } = messaging;
 const chatListProblem = computed(() => listProblem.value ?? syncProblem.value);
-const retryingChats = ref(false);
+const showChatProgress = ref(false);
+const chatProgress = computed(() => {
+  if (connecting.value) return "подключаемся…";
+  if (syncing.value || listLoading.value) return "обновляем чаты…";
+  if (chatListProblem.value) return "восстанавливаем обновления…";
+  return "";
+});
+watch(
+  () => !!chatProgress.value,
+  (pending, _, onCleanup) => {
+    if (!pending) {
+      showChatProgress.value = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      showChatProgress.value = true;
+    }, 350);
+    onCleanup(() => window.clearTimeout(timer));
+  },
+  { immediate: true },
+);
+const retryClock = ref(Date.now());
+watch(
+  () =>
+    [...(activeFeed.value?.pending.values() ?? [])].map(
+      (entry) => entry.problem?.retryAt ?? 0,
+    ),
+  (deadlines, _, cleanup) => {
+    let timer: number | undefined;
+    function updateClock() {
+      retryClock.value = Date.now();
+      if (deadlines.some((deadline) => deadline > retryClock.value))
+        timer = window.setTimeout(updateClock, 1000);
+    }
+    updateClock();
+    cleanup(() => window.clearTimeout(timer));
+  },
+  { immediate: true },
+);
+function retryDelay(retryAt = 0) {
+  return Math.max(0, Math.ceil((retryAt - retryClock.value) / 1000));
+}
 const timeFormat = new Intl.DateTimeFormat("ru", {
   hour: "2-digit",
   minute: "2-digit",
@@ -175,6 +247,10 @@ const chats = computed<Chat[]>(() =>
         ? dialog.participantIds.find((id) => id !== user.value?.id)
         : undefined;
     const person = personId ? messaging.profiles.get(personId) : undefined;
+    const last = dialog.lastMessage;
+    const attached = last?.attachmentIds.map(
+      (id) => last.attachments?.find(({ objectId }) => objectId === id) ?? {},
+    );
     return {
       id: dialog.dialogId,
       name: dialogName(dialog),
@@ -183,7 +259,8 @@ const chats = computed<Chat[]>(() =>
       personId,
       person,
       preview:
-        dialog.lastMessage?.text ??
+        last?.text ||
+        (attached && attachmentSummary(attached)) ||
         (dialog.kind === "GROUP"
           ? memberCount(dialog.participantIds.length)
           : ""),
@@ -192,12 +269,11 @@ const chats = computed<Chat[]>(() =>
         ? timeFormat.format(new Date(dialog.lastMessage.sentAt))
         : undefined,
       group: dialog.kind === "GROUP",
+      avatarObjectId: groups.get(dialog.dialogId)?.avatarObjectId,
       subtitle:
         dialog.kind === "GROUP"
           ? memberCount(dialog.participantIds.length)
-          : person?.username
-            ? "@" + person.username
-            : undefined,
+          : undefined,
     };
   }),
 );
@@ -250,6 +326,7 @@ const messages = computed<HistoryMessage[]>(() => {
       senderId: message.senderId,
       sentAt: message.sentAt,
       confirmed: message,
+      groups: attachmentGroups(message.attachmentIds, message.attachments),
       get receiptStatus() {
         return message.senderId === user.value?.id
           ? messaging.receiptStatus(message)
@@ -263,7 +340,7 @@ const messages = computed<HistoryMessage[]>(() => {
         ...[...feed.pending.values()].map((pending) => ({
           id: pending.request.clientMessageId,
           key: `send:${pending.request.clientMessageId}`,
-          text: pending.request.text,
+          text: pending.request.text ?? "",
           mine: true,
           senderId: user.value?.id,
           sentAt: pending.createdAt,
@@ -274,6 +351,23 @@ const messages = computed<HistoryMessage[]>(() => {
 const activeChat = computed(() =>
   chats.value.find((chat) => chat.id === activeId.value),
 );
+const typingAuthors = computed(() => {
+  const chat = activeChat.value;
+  if (chat?.kind !== "GROUP") return undefined;
+  return typingUsers.get(chat.id)?.map((id) => {
+    const author = messaging.profiles.get(id);
+    return {
+      id,
+      name: author ? profileName(author) : "участник",
+      avatar: avatarUrl(author?.avatar_key, avatarBase),
+    };
+  });
+});
+const directPresence = computed(() => {
+  const chat = activeChat.value;
+  if (chat?.kind !== "DIRECT" || !chat.personId) return undefined;
+  return presenceActivities.value.get(chat.personId);
+});
 const previousPageTitle = document.title;
 watch(
   () => activeChat.value?.name ?? "андрюха",
@@ -304,20 +398,53 @@ function dialogName(dialog: Dialog) {
   return person ? profileName(person) : "собеседник";
 }
 const search = ref("");
+const loadingList = computed(
+  () =>
+    sessionLoading.value ||
+    (!chats.value.length && listLoading.value && !chatListProblem.value),
+);
 const filtered = computed(() =>
   chats.value.filter((chat) =>
     chat.name.toLowerCase().includes(search.value.trim().toLowerCase()),
   ),
 );
-const focusedChatId = ref<string>();
-const tabChatId = computed(
-  () =>
-    filtered.value.find((chat) => chat.id === focusedChatId.value)?.id ??
-    filtered.value.find((chat) => chat.id === activeId.value)?.id ??
-    filtered.value[0]?.id,
-);
 const mobileBackButton = ref<HTMLButtonElement>();
 const chatList = ref<HTMLElement>();
+watch(
+  [chatList, filtered, listPresenceAvailable, isMobile, activeId],
+  ([root, rows, available, mobile, active], _, cleanup) => {
+    if (!root || !available || (mobile && active)) {
+      watchListPresence([]);
+      return;
+    }
+    const directs = new Set(
+      rows.filter((row) => row.personId).map((row) => row.id),
+    );
+    if (!directs.size) {
+      watchListPresence([]);
+      return;
+    }
+    const visible = new Set<string>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.dialogId;
+          if (!id) continue;
+          if (entry.isIntersecting) visible.add(id);
+          else visible.delete(id);
+        }
+        watchListPresence([...visible]);
+      },
+      { root },
+    );
+    for (const row of root.querySelectorAll<HTMLElement>("[data-dialog-id]")) {
+      if (row.dataset.dialogId && directs.has(row.dataset.dialogId))
+        observer.observe(row);
+    }
+    cleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
+);
 const newChatButton = ref<HTMLButtonElement>();
 watch(filtered, async () => {
   const row = document.activeElement;
@@ -349,6 +476,14 @@ type EditState = {
   command?: { text: string; version: number; key: string };
 };
 const editing = ref<EditState>();
+const attachmentDraft = ref<{
+  dialogId: string;
+  uploads: MediaUpload[];
+  asFiles: boolean;
+  caption: string;
+}>();
+const attachmentError = ref("");
+const fileDragDepth = ref(0);
 const composerInput = ref<HTMLInputElement | HTMLTextAreaElement>();
 const sendPlane = ref<SVGSVGElement>();
 const composerText = computed({
@@ -385,6 +520,7 @@ const deletion = ref<{
 }>();
 const historyViewport = ref<HTMLElement | null>(null);
 const historyList = ref<{
+  list: HTMLElement | null;
   mountMessage: (messageId: string) => Promise<void>;
   scrollToEnd: (smooth: boolean) => boolean;
 }>();
@@ -425,12 +561,26 @@ const modal = ref<"profile" | "find" | "create" | "saved-search" | null>(null);
 const modalCard = ref<HTMLElement | null>(null);
 const modalLeaving = ref(false);
 const modalActive = computed(() => !!modal.value || modalLeaving.value);
+const canAttach = computed(
+  () =>
+    !!activeFeed.value &&
+    !editing.value &&
+    !attachmentDraft.value &&
+    !modalActive.value,
+);
+watch([activeId, activeFeed], () => {
+  attachmentDraft.value = undefined;
+  attachmentError.value = "";
+  fileDragDepth.value = 0;
+});
 const liveOpenBusy = ref(false);
 const liveOpenError = ref("");
 const openRetryAt = ref(0);
 type InfoSelection = { personId?: string; fromHeader: boolean };
 const panel = ref<InfoSelection | null>(null);
+const infoPanel = ref<InstanceType<typeof ChatInfoPanel>>();
 const layoutWidth = ref(window.innerWidth);
+const railWidth = computed(() => (isCompact.value ? 66 : 77));
 const preferredSidebarWidth = ref<number | null>(readSidebarWidth());
 const maxSidebarWidth = computed(() => {
   const width = layoutWidth.value;
@@ -443,7 +593,7 @@ const maxSidebarWidth = computed(() => {
     SIDEBAR_MIN_WIDTH,
     Math.min(
       SIDEBAR_MAX_WIDTH,
-      Math.floor(width - 77 - 4 * inset - info - 336),
+      Math.floor(width - railWidth.value - 4 * inset - info - 336),
     ),
   );
 });
@@ -456,8 +606,7 @@ const sidebarWidth = computed(() =>
 let sidebarDrag: { pointer: number; x: number; width: number } | undefined;
 const chatInfoTrigger = ref<HTMLElement>();
 const chatInfoSheet = ref<HTMLElement>();
-let panelTrigger: { element: HTMLButtonElement; byPointer: boolean } | null =
-  null;
+let panelTrigger: HTMLButtonElement | null = null;
 let cancelAvatarTransition: (() => void) | undefined;
 const activeDialog = computed(() =>
   dialogList.value.find((dialog) => dialog.dialogId === activeId.value),
@@ -469,13 +618,13 @@ function openHeaderInfo(event: MouseEvent) {
 }
 
 function openInfo(event: MouseEvent, personId?: string, fromHeader = false) {
-  if (!activeDialog.value || (activeDialog.value.kind !== "GROUP" && !personId))
+  if (
+    !activeDialog.value ||
+    (activeDialog.value.kind === "DIRECT" && !personId)
+  )
     return;
   const element = event.currentTarget;
-  panelTrigger =
-    element instanceof HTMLButtonElement
-      ? { element, byPointer: event.detail > 0 }
-      : null;
+  panelTrigger = element instanceof HTMLButtonElement ? element : null;
   void updateInfo({ personId, fromHeader });
   if (activeGroup.value && !personId)
     void messaging.refreshGroupDetails(activeGroup.value.dialogId);
@@ -547,23 +696,8 @@ async function updateInfo(next: InfoSelection | null) {
     "panel",
   );
   if (next) return;
-  const target = trigger?.element.isConnected
-    ? trigger.element
-    : chatInfoTrigger.value;
+  const target = trigger?.isConnected ? trigger : chatInfoTrigger.value;
   target?.focus({ preventScroll: true });
-  if (!trigger?.byPointer || !target?.matches(":focus-visible")) return;
-  target.setAttribute("data-pointer-focus-return", "");
-  const untilNavigation = new AbortController();
-  function clearFocusReturn() {
-    target?.removeAttribute("data-pointer-focus-return");
-    untilNavigation.abort();
-  }
-  target.addEventListener("blur", clearFocusReturn, {
-    signal: untilNavigation.signal,
-  });
-  target.addEventListener("keydown", clearFocusReturn, {
-    signal: untilNavigation.signal,
-  });
 }
 watch(activeId, () => {
   cancelAvatarTransition?.();
@@ -602,7 +736,7 @@ watch(
   { flush: "sync" },
 );
 watch(
-  [historyViewport, messages, () => activeFeed.value?.loaded],
+  [historyViewport, messages, () => activeFeed.value?.loaded, peerTyping],
   async ([viewport]) => {
     const id = activeId.value;
     if (!id || viewport?.dataset.dialogId !== id || !activeFeed.value?.loaded)
@@ -709,6 +843,7 @@ const editName = ref("");
 const editUsername = ref("");
 const editBio = ref("");
 const saveError = ref("");
+const usernameError = ref("");
 const saveBusy = ref(false);
 
 onMounted(async () => {
@@ -720,8 +855,11 @@ onMounted(async () => {
     sessionLoading.value = false;
     try {
       profile.value = await getMyProfile(screen.signal);
+      if (modal.value === "profile") fillProfileFields();
     } catch (cause) {
       messaging.authFailure(cause);
+    } finally {
+      profileLoading.value = false;
     }
   } catch (cause) {
     if (screen.signal.aborted) return;
@@ -1095,12 +1233,18 @@ const historyResize = new ResizeObserver(() => {
   scheduleVisibleRead();
 });
 watch(
-  [historyViewport, chatFooter],
-  ([viewport, footer]) => {
+  // Виртуальный список сам учитывает высоту декодированных фото.
+  [
+    historyViewport,
+    chatFooter,
+    () => (virtualHistory.value ? null : historyList.value?.list),
+  ],
+  ([viewport, footer, list]) => {
     historyResize.disconnect();
     chatFooterHeight.value = footer?.offsetHeight ?? 0;
     if (viewport) historyResize.observe(viewport);
     if (footer) historyResize.observe(footer);
+    if (list) historyResize.observe(list);
   },
   { flush: "post" },
 );
@@ -1114,7 +1258,13 @@ function onHistoryScroll(event: Event) {
   scheduleVisibleRead();
 }
 
+let dismissedMenuOnTouch = false;
 function dismissMessageMenu(event: PointerEvent) {
+  // pointerdown предшествует touchstart. Один жест закрывает только меню.
+  dismissedMenuOnTouch =
+    event.pointerType === "touch" &&
+    !!openAttachmentMenu() &&
+    !(event.target instanceof Element && event.target.closest("[popover]"));
   ignoreMessageHoldClick = false;
   if (messageHold && messageHold.pointerId !== event.pointerId)
     cancelMessageHold();
@@ -1122,8 +1272,10 @@ function dismissMessageMenu(event: PointerEvent) {
     menuMessage.value &&
     event.target instanceof Node &&
     !messageMenu.value?.contains(event.target)
-  )
+  ) {
+    dismissedMenuOnTouch = event.pointerType === "touch";
     closeMessageMenu();
+  }
 }
 
 function onMessageMenuClick(event: MouseEvent) {
@@ -1133,8 +1285,8 @@ function onMessageMenuClick(event: MouseEvent) {
 }
 
 function onMessageMenuKey(event: KeyboardEvent) {
-  if (event.key === "Escape" || event.key === "Tab") {
-    if (event.key === "Escape") event.preventDefault();
+  if (event.key === "Escape") {
+    event.preventDefault();
     closeMessageMenu(true);
     return;
   }
@@ -1184,6 +1336,90 @@ async function copyMessage(message: ConfirmedMessage) {
 function focusComposer() {
   if (window.matchMedia("(hover: hover) and (pointer: fine)").matches)
     void nextTick(() => composerInput.value?.focus({ preventScroll: true }));
+}
+
+function pasteAttachments(event: ClipboardEvent) {
+  const input = composerInput.value;
+  if (
+    !input ||
+    !canAttach.value ||
+    leavingChat.value ||
+    input.closest("[inert]") ||
+    document.querySelector("dialog[open]")
+  )
+    return;
+  const target = event.target;
+  if (
+    target !== input &&
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.closest("input, textarea, select"))
+  )
+    return;
+  prepareAttachments(pastedFiles(event));
+}
+
+function prepareAttachments(files: File[], asFiles = false) {
+  const dialogId = activeId.value;
+  if (!dialogId || !canAttach.value || !files.length) return;
+  attachmentError.value = "";
+  try {
+    attachmentDraft.value = {
+      dialogId,
+      uploads: prepareUploads(files, "message_attachment", true),
+      asFiles,
+      caption: draft.value,
+    };
+    messaging.stopTyping();
+    closeMessageMenu();
+  } catch (cause) {
+    if (cause instanceof Error) attachmentError.value = cause.message;
+  }
+}
+
+function closeAttachments() {
+  attachmentDraft.value = undefined;
+  focusComposer();
+}
+
+function fileDrag(event: DragEvent) {
+  return event.dataTransfer?.types.includes("Files");
+}
+
+function enterFileDrop(event: DragEvent) {
+  if (fileDrag(event) && canAttach.value) fileDragDepth.value++;
+}
+
+function leaveFileDrop(event: DragEvent) {
+  if (fileDrag(event))
+    fileDragDepth.value = Math.max(0, fileDragDepth.value - 1);
+}
+
+function overFileDrop(event: DragEvent) {
+  if (fileDrag(event) && event.dataTransfer) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = canAttach.value ? "copy" : "none";
+  }
+}
+
+function dropAttachments(event: DragEvent) {
+  if (!fileDrag(event)) return;
+  event.preventDefault();
+  fileDragDepth.value = 0;
+  prepareAttachments(Array.from(event.dataTransfer?.files ?? []));
+}
+
+function preventFileNavigation(event: DragEvent) {
+  if (fileDrag(event)) event.preventDefault();
+  if (event.type === "drop") fileDragDepth.value = 0;
+}
+
+function sendAttachments(caption: string, choices: UploadChoice[]) {
+  const dialogId = attachmentDraft.value?.dialogId;
+  return (
+    !!dialogId &&
+    dialogId === activeId.value &&
+    sendMessage(dialogId, caption, choices)
+  );
 }
 
 function startEdit(message: ConfirmedMessage) {
@@ -1285,10 +1521,18 @@ function submitMessage() {
     void saveEdit(editing.value, text);
     return;
   }
+  sendMessage(dialogId, text);
+}
+
+function sendMessage(dialogId: string, text: string, uploads?: UploadChoice[]) {
+  const clientMessageId = uploads
+    ? messaging.sendUploads(dialogId, text, uploads)
+    : messaging.send(dialogId, text);
+  if (!clientMessageId) return false;
   savedSearchContext.value = undefined;
-  const clientMessageId = messaging.send(dialogId, text);
+  attachmentError.value = "";
   const plane = sendPlane.value;
-  if (clientMessageId && plane && !isMobile.value && !reducedMotion.matches) {
+  if (plane && !reducedMotion.matches) {
     plane
       .getAnimations()
       .find((animation) => animation.id === "send-plane")
@@ -1312,7 +1556,7 @@ function submitMessage() {
     const viewport = historyViewport.value;
     if (!viewport || dialogId !== activeId.value) return;
     scrollHistoryToEnd(viewport);
-    if (!clientMessageId || reducedMotion.matches) return;
+    if (reducedMotion.matches) return;
     const key = CSS.escape("send:" + clientMessageId);
     requestAnimationFrame(() => {
       if (viewport !== historyViewport.value || reducedMotion.matches) return;
@@ -1328,6 +1572,7 @@ function submitMessage() {
         );
     });
   });
+  return true;
 }
 
 async function showOlderMessages() {
@@ -1402,11 +1647,15 @@ async function returnFromSavedSearch() {
   viewport.focus({ preventScroll: true });
 }
 
-function openProfile() {
+function fillProfileFields() {
   editName.value = profile.value?.display_name ?? "";
   editUsername.value = profile.value?.username ?? "";
   editBio.value = profile.value?.bio ?? "";
+}
+function openProfile() {
+  fillProfileFields();
   saveError.value = "";
+  usernameError.value = "";
   modal.value = "profile";
 }
 function closeModal() {
@@ -1416,7 +1665,12 @@ function closeModal() {
 }
 
 function chooseAppearance(next: Theme, option: HTMLInputElement) {
-  if (saveBusy.value || next === selectedAppearance.value) return;
+  if (
+    saveBusy.value ||
+    shiftingAppearance.value ||
+    next === selectedAppearance.value
+  )
+    return;
   const { left, top, width, height } = option.getBoundingClientRect();
   appearanceOrigin = { x: left + width / 2, y: top + height / 2 };
   appearanceDraft.value = next === appearance.value ? undefined : next;
@@ -1464,8 +1718,6 @@ async function showAppearance(next: Theme) {
 function canAnimateView() {
   return (
     !document.hidden &&
-    !isMobile.value &&
-    !touchPointer.matches &&
     !!document.startViewTransition &&
     !reducedMotion.matches &&
     !viewTransition &&
@@ -1534,16 +1786,19 @@ function prepareAvatarTransition(source: HTMLElement | undefined | null) {
     const panel = destination.closest(
       ".chat-main, .chat-sidebar, .chat-info-sheet",
     );
-    const transform = panel ? getComputedStyle(panel).transform : "none";
-    const offset = new DOMMatrixReadOnly(
-      transform === "none" ? undefined : transform,
-    );
-    const x = to.left - offset.m41 - from.left;
+    function translation(element: Element | null) {
+      const transform = element ? getComputedStyle(element).transform : "none";
+      return new DOMMatrixReadOnly(
+        transform === "none" ? undefined : transform,
+      );
+    }
+    const offset = translation(panel);
+    const listOffset = translation(destination.closest(".chat-list"));
+    const x = to.left - offset.m41 - listOffset.m41 - from.left;
     const y = to.top - offset.m42 - from.top;
     const style = getComputedStyle(workspace);
-    const time = style.getPropertyValue(`--chat-motion-${timing}`).trim();
-    const duration = Number.parseFloat(time) * (time.endsWith("ms") ? 1 : 1000);
-    if (!Number.isFinite(duration) || duration <= 0) return;
+    const duration = motionMilliseconds(style, `--chat-motion-${timing}`);
+    if (!duration) return;
     const spring =
       timing === "panel"
         ? "--chat-motion-panel-spring"
@@ -1594,7 +1849,7 @@ function prepareAvatarTransition(source: HTMLElement | undefined | null) {
 
 async function navigateChat(chatId: string | null, fromKeyboard = false) {
   const previous = activeId.value;
-  if (previous === chatId) return;
+  if (previous === chatId || leavingChat.value) return;
   if (chatId && !chats.value.some((chat) => chat.id === chatId)) return;
   const navigation = ++chatNavigation;
   infoNavigation += 1;
@@ -1608,17 +1863,26 @@ async function navigateChat(chatId: string | null, fromKeyboard = false) {
   viewTransition?.skipTransition();
   viewTransition = undefined;
 
+  // Оставляем историю на экране, пока она уезжает вслед за пальцем.
+  if (!chatId && previous && isMobile.value && !reducedMotion.matches) {
+    leavingChat.value = true;
+    await nextTick();
+    moveAvatar?.(avatarIn(chatListRow(previous)), "page");
+    const slide = messengerViewport.value
+      ?.querySelector(".chat-main")
+      ?.getAnimations()
+      .find(
+        (a) =>
+          "transitionProperty" in a && a.transitionProperty === "transform",
+      );
+    await slide?.finished.catch(() => {});
+    leavingChat.value = false;
+    if (navigation !== chatNavigation || previous !== activeId.value) return;
+  }
   messaging.select(chatId);
   await nextTick();
   if (navigation !== chatNavigation || !isMobile.value) return;
-  moveAvatar?.(
-    chatId
-      ? avatarIn(chatInfoTrigger.value)
-      : previous
-        ? avatarIn(chatListRow(previous))
-        : undefined,
-    "page",
-  );
+  if (chatId) moveAvatar?.(avatarIn(chatInfoTrigger.value), "page");
   if (chatId && fromKeyboard)
     mobileBackButton.value?.focus({ preventScroll: true });
   if (!chatId && previous)
@@ -1705,8 +1969,107 @@ function onChatListKey(event: KeyboardEvent) {
   rows[next]?.focus();
 }
 
+function openAttachmentMenu() {
+  // Событие toggle (и aria-expanded) отстаёт от открытия на один цикл.
+  return "showPopover" in HTMLElement.prototype
+    ? messengerViewport.value?.querySelector<HTMLElement>(
+        ".attachment-menu:popover-open",
+      )
+    : null;
+}
+
+function mobileBack() {
+  if (
+    leavingChat.value ||
+    modalLeaving.value ||
+    saveBusy.value ||
+    shiftingAppearance.value
+  )
+    return;
+  const root = messengerViewport.value;
+  const dialog = root?.querySelector<HTMLDialogElement>("dialog[open]");
+  if (dialog) {
+    // У каждого окна своя отмена, включая запрет закрытия занятой формы.
+    if (typeof dialog.requestClose === "function") dialog.requestClose();
+    else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true })))
+      dialog.close();
+    return;
+  }
+  if (menuMessage.value) return closeMessageMenu(true);
+  const popover = openAttachmentMenu();
+  if (popover) return popover.hidePopover();
+  if (modal.value) return closeModal();
+  if (panel.value) return infoPanel.value?.back();
+  if (editing.value) {
+    if (!editing.value.busy) stopEdit();
+    return;
+  }
+  if (savedSearchContext.value) return void returnFromSavedSearch();
+  if (activeId.value) return void navigateChat(null);
+  search.value = "";
+}
+
+const hasMobileLayer = computed(
+  () =>
+    isMobile.value &&
+    !!((activeId.value && !leavingChat.value) || modal.value || search.value),
+);
+useMobileBack(hasMobileLayer, mobileBack);
+const swipe = backSwipe(
+  () =>
+    !leavingChat.value &&
+    !modalLeaving.value &&
+    !saveBusy.value &&
+    !shiftingAppearance.value,
+  () => {
+    if (dismissedMenuOnTouch) openAttachmentMenu()?.hidePopover();
+    else mobileBack();
+  },
+  (dx) => {
+    const root = messengerViewport.value;
+    if (!root) return;
+    if (!dx) {
+      root.style.removeProperty("--swipe-x");
+      root.classList.remove("swiping-chat");
+    } else if (
+      !reducedMotion.matches &&
+      !dismissedMenuOnTouch &&
+      activeId.value &&
+      !panel.value &&
+      !modal.value &&
+      !editing.value &&
+      !menuMessage.value &&
+      !savedSearchContext.value &&
+      !root.querySelector("dialog[open]") &&
+      !openAttachmentMenu()
+    ) {
+      root.classList.add("swiping-chat");
+      root.style.setProperty("--swipe-x", dx + "px");
+    }
+  },
+);
+
+onBeforeRouteLeave((to, from) => {
+  // При входе через форму в истории может остаться главная или её якорь.
+  if (
+    isMobile.value &&
+    !screen.signal.aborted &&
+    (sessionLoading.value || user.value) &&
+    router.options.history.location !== from.fullPath &&
+    ["/", "/login", "/register"].includes(to.path)
+  )
+    return false;
+});
+
 function onEscape(event: KeyboardEvent) {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing)
+    return;
+  // При смене кадра фокус может уйти с плеера или отключённой стрелки
+  // на body. Escape должен закрыть только верхнее окно.
+  if (
+    openAttachmentMenu() ||
+    messengerViewport.value?.querySelector("dialog[open]")
+  )
     return;
   if (modal.value === "profile" || modalLeaving.value) {
     event.preventDefault();
@@ -1718,6 +2081,7 @@ function onEscape(event: KeyboardEvent) {
     panel.value ||
     deletion.value ||
     readers.value ||
+    attachmentDraft.value ||
     menuMessage.value
   )
     return;
@@ -1828,6 +2192,13 @@ onMounted(() => {
   window.addEventListener("keydown", onEscape);
   window.addEventListener("pointerdown", dismissMessageMenu, true);
   window.addEventListener("resize", updateLayout);
+  window.addEventListener("paste", pasteAttachments, { signal: screen.signal });
+  window.addEventListener("dragover", preventFileNavigation, {
+    signal: screen.signal,
+  });
+  window.addEventListener("drop", preventFileNavigation, {
+    signal: screen.signal,
+  });
   document.addEventListener("visibilitychange", scheduleVisibleRead);
   document.addEventListener("selectionchange", clearMobileSelection, {
     signal: screen.signal,
@@ -1882,14 +2253,15 @@ async function save() {
   const current = profile.value;
   if (!current || saveBusy.value) return;
   const displayName = editName.value.trim();
-  const username = editUsername.value.trim();
+  const { username, error } = parseUsername(
+    editUsername.value,
+    current.username,
+  );
   const bio = editBio.value.trim();
   const nextTheme = appearanceDraft.value;
-  if (current.username && !username) {
-    saveError.value = "ник нельзя оставить пустым.";
-    return;
-  }
   saveError.value = "";
+  usernameError.value = error;
+  if (usernameError.value) return;
   saveBusy.value = true;
   try {
     if (
@@ -1905,6 +2277,8 @@ async function save() {
     }
     if (nextTheme !== undefined) await appearanceSettings.save(nextTheme);
   } catch (cause) {
+    usernameError.value = usernameConflict(cause);
+    if (usernameError.value) return;
     if (!messaging.authFailure(cause)) {
       saveError.value =
         cause instanceof ApiError && cause.status === 404
@@ -1921,7 +2295,7 @@ async function signOut() {
   try {
     await logout();
     messaging.clearDrafts();
-    messaging.stop();
+    messaging.stop(true);
     screen.abort();
     await router.push("/");
   } catch (cause) {
@@ -1931,70 +2305,74 @@ async function signOut() {
 function retry() {
   window.location.reload();
 }
-async function retryChats() {
-  if (retryingChats.value) return;
-  const trigger = document.activeElement;
-  retryingChats.value = true;
-  try {
-    if (listProblem.value) await messaging.refreshList();
-    if (!listProblem.value && syncProblem.value) await messaging.refreshSync();
-  } finally {
-    retryingChats.value = false;
-    await nextTick();
-    if (
-      trigger &&
-      !trigger.isConnected &&
-      document.activeElement === document.body
-    )
-      (
-        chatList.value?.querySelector<HTMLButtonElement>(".chat-list-retry") ??
-        newChatButton.value
-      )?.focus({ preventScroll: true });
-  }
-}
 </script>
 
 <template>
-  <div v-if="sessionLoading" class="session-state" :data-theme="theme">
-    <img src="/art/fox-front.webp" alt="белоснежный лис ждёт" />
-    <p role="status">загрузка чатов…</p>
-  </div>
-  <div v-else-if="sessionError" class="session-state" :data-theme="theme">
+  <div v-if="sessionError" class="session-state" :data-theme="theme">
     <img src="/art/fox-front.webp" alt="белоснежный лис ждёт" />
     <p>{{ sessionError }}</p>
-    <button class="pill-button chat-glass" @click="retry">повторить</button>
+    <button
+      tabindex="-1"
+      data-ui-button="secondary"
+      class="pill-button chat-glass"
+      @click="retry"
+    >
+      повторить
+    </button>
   </div>
   <main
     v-else
     ref="messengerViewport"
+    v-on="swipe"
     :class="[
       'messenger',
       {
-        'has-chat': activeId,
+        'has-chat': activeId && !leavingChat,
+        'leaving-chat': leavingChat,
         'has-info': panel,
-        'has-empty-list': !chats.length,
+        'has-empty-list': !chats.length && !loadingList,
         'is-appearance-transition': shiftingAppearance,
       },
     ]"
     :data-theme="theme"
-    :style="{ '--chat-sidebar-width': sidebarWidth + 'px' }"
+    :style="{
+      '--chat-rail-width': railWidth + 'px',
+      '--chat-sidebar-width': sidebarWidth + 'px',
+    }"
     @contextmenu="preventMobileBrowserAction"
     @copy="preventMobileBrowserAction"
   >
     <nav class="app-rail chat-glass" aria-label="разделы" :inert="modalActive">
-      <RouterLink class="rail-brand" to="/" aria-label="на главную"
-        ><img src="/art/fox-mark.webp" alt="" /></RouterLink
-      ><span class="rail-space" /><button
-        class="rail-avatar"
-        aria-label="открыть свой профиль"
-        @click="openProfile"
-      >
-        <ChatAvatar
-          :name="profileName(profile)"
-          :identity="user?.id ?? ''"
-          :src="avatarUrl(profile?.avatar_key, avatarBase)"
-        />
-      </button>
+      <RouterLink
+        tabindex="-1"
+        class="rail-brand"
+        to="/"
+        aria-label="на главную"
+        ><img src="/art/fox-mark.webp" alt=""
+      /></RouterLink>
+      <span class="rail-space" />
+      <Teleport defer to="#sidebar-profile" :disabled="!isMobile">
+        <button
+          tabindex="-1"
+          class="rail-avatar"
+          aria-label="открыть свой профиль"
+          aria-haspopup="dialog"
+          :disabled="sessionLoading"
+          @click="openProfile"
+        >
+          <span
+            v-if="profileLoading"
+            class="ui-skeleton avatar-skeleton"
+            aria-hidden="true"
+          />
+          <ChatAvatar
+            v-else
+            :name="profileName(profile)"
+            :identity="user?.id ?? ''"
+            :src="avatarUrl(profile?.avatar_key, avatarBase)"
+          />
+        </button>
+      </Teleport>
     </nav>
     <aside
       class="chat-sidebar chat-glass"
@@ -2008,7 +2386,10 @@ async function retryChats() {
           <h1>чаты</h1>
           <div class="sidebar-controls">
             <button
-              v-if="chats.length"
+              tabindex="-1"
+              data-ui-button="secondary"
+              v-if="chats.length || loadingList"
+              :disabled="loadingList"
               ref="newChatButton"
               class="new-chat compose-chat"
               aria-haspopup="dialog"
@@ -2016,19 +2397,21 @@ async function retryChats() {
             >
               <SquarePen :size="17" aria-hidden="true" />новый чат
             </button>
-            <button
-              class="new-chat mobile-profile"
-              aria-label="открыть свой профиль"
-              @click="openProfile"
-            >
-              <Settings2 :size="20" />
-            </button>
+            <span id="sidebar-profile" />
           </div>
         </div>
-        <label v-if="chats.length" class="chat-search">
+        <label
+          v-if="chats.length || loadingList"
+          class="chat-search"
+          data-ui-field="search"
+        >
           <Search :size="18" aria-hidden="true" />
           <span class="sr-only">поиск по чатам</span>
-          <input v-model="search" placeholder="поиск по чатам" />
+          <input
+            v-model="search"
+            :disabled="loadingList"
+            placeholder="поиск по чатам"
+          />
         </label>
         <p
           v-if="!modal && !panel && liveOpenError"
@@ -2044,34 +2427,25 @@ async function retryChats() {
       <div
         ref="chatList"
         class="chat-list"
-        :aria-busy="listLoading && !chatListProblem"
+        :aria-busy="loadingList"
         @keydown="onChatListKey"
       >
-        <div v-if="!chats.length" class="chat-list-state">
-          <p
-            v-if="listLoading && !chatListProblem"
-            class="chat-list-progress"
-            role="status"
-          >
-            <LoaderCircle :size="18" aria-hidden="true" />
-            загружаем чаты…
-          </p>
-          <div v-else class="chat-state-card">
-            <p v-if="chatListProblem" class="chat-state-message" role="status">
-              {{ chatListProblem.text }}
+        <LoadingRows
+          v-if="loadingList"
+          label="загружаем чаты"
+          :count="10"
+          class="list-skeleton"
+        />
+        <div v-else-if="!chats.length" class="chat-list-state">
+          <div class="chat-state-card">
+            <p v-if="chatListProblem" class="chat-list-progress" role="status">
+              <LoaderCircle :size="16" aria-hidden="true" />{{ chatProgress }}
             </p>
             <h2 v-else>чатов пока нет</h2>
             <button
-              v-if="chatListProblem"
-              type="button"
-              class="chat-action chat-list-retry chat-state-primary"
-              :aria-disabled="retryingChats"
-              @click="retryChats"
-            >
-              {{ retryingChats ? "проверяем…" : "повторить" }}
-            </button>
-            <button
-              v-else
+              tabindex="-1"
+              data-ui-button="primary"
+              v-if="!chatListProblem"
               ref="newChatButton"
               type="button"
               class="chat-action chat-state-primary"
@@ -2082,20 +2456,18 @@ async function retryChats() {
             </button>
           </div>
         </div>
-        <div v-else-if="chatListProblem" class="chat-update-note">
-          <span role="status">обновления задерживаются</span>
-          <button
-            type="button"
-            class="chat-action chat-list-retry"
-            :aria-disabled="retryingChats"
-            @click="retryChats"
-          >
-            {{ retryingChats ? "проверяем…" : "повторить" }}
-          </button>
+        <div
+          v-else-if="showChatProgress"
+          class="chat-update-note chat-list-progress"
+          role="status"
+        >
+          <LoaderCircle :size="15" aria-hidden="true" />{{ chatProgress }}
         </div>
         <TransitionGroup
           :move-class="
-            !isMobile && !search.trim() ? 'chat-item-move' : undefined
+            !search.trim() && (!isMobile || !activeId)
+              ? 'chat-item-move'
+              : undefined
           "
         >
           <button
@@ -2103,18 +2475,22 @@ async function retryChats() {
             :key="chat.id"
             :data-dialog-id="chat.id"
             :class="['chat-item', { active: activeId === chat.id }]"
-            :tabindex="tabChatId === chat.id ? 0 : -1"
+            tabindex="-1"
             :aria-current="activeId === chat.id ? 'true' : undefined"
             :aria-busy="chat.namePending || undefined"
             :aria-keyshortcuts="
               !isMobile ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined
             "
-            @focus="focusedChatId = chat.id"
             @click="selectChat(chat.id, $event)"
           >
+            <span
+              v-if="chat.namePending"
+              class="ui-skeleton avatar-skeleton"
+              aria-hidden="true"
+            />
             <ChatAvatar
+              v-else
               :name="chat.name"
-              :class="{ 'chat-item-avatar-pending': chat.namePending }"
               :identity="chat.personId ?? chat.id"
               :kind="
                 chat.kind === 'GROUP'
@@ -2124,13 +2500,28 @@ async function retryChats() {
                     : undefined
               "
               :src="avatarUrl(chat.person?.avatar_key, avatarBase)"
+              :avatar-object-id="chat.avatarObjectId"
+              :read-group-avatar="messaging.avatarBlob"
+              :online="!!chat.personId && onlinePeers.has(chat.personId)"
             />
+            <span
+              v-if="chat.personId && onlinePeers.has(chat.personId)"
+              class="sr-only"
+              >в сети</span
+            >
             <span class="chat-item-copy"
               ><span class="chat-item-top"
                 ><strong>
+                  <UsersRound
+                    v-if="chat.kind === 'GROUP' && !chat.namePending"
+                    class="chat-group-icon"
+                    :size="15"
+                    role="img"
+                    aria-label="группа"
+                  />
                   <span
                     v-if="chat.namePending"
-                    class="chat-item-name-placeholder"
+                    class="ui-skeleton name-skeleton"
                     aria-hidden="true"
                   ></span>
                   <ProfileName
@@ -2140,10 +2531,21 @@ async function retryChats() {
                   /> </strong
                 ><small v-if="chat.time">{{ chat.time }}</small></span
               ><span
-                v-if="chat.preview || chat.newCount"
+                v-if="
+                  (chat.kind === 'DIRECT' && typingUsers.has(chat.id)) ||
+                  chat.preview ||
+                  chat.newCount
+                "
                 class="chat-item-bottom"
               >
-                <span class="chat-item-preview">{{ chat.preview }}</span>
+                <span
+                  v-if="chat.kind === 'DIRECT' && typingUsers.has(chat.id)"
+                  class="chat-item-preview typing-list-label"
+                  >пишет<span class="typing-list-dots" aria-hidden="true"
+                    >...</span
+                  ></span
+                >
+                <span v-else class="chat-item-preview">{{ chat.preview }}</span>
                 <span
                   v-if="chat.newCount"
                   class="chat-item-count"
@@ -2164,8 +2566,14 @@ async function retryChats() {
       class="chat-main"
       :class="{ 'has-saved-search-context': savedSearchContext }"
       @transitionend.self="scheduleVisibleRead"
+      @dragenter="enterFileDrop"
+      @dragleave="leaveFileDrop"
+      @dragover="overFileDrop"
+      @drop="dropAttachments"
       :style="{ '--chat-footer-height': chatFooterHeight + 'px' }"
-      :inert="modalActive || (isMobile && (!activeId || !!panel))"
+      :inert="
+        modalActive || leavingChat || (isMobile && (!activeId || !!panel))
+      "
     >
       <template v-if="activeChat"
         ><header
@@ -2173,6 +2581,8 @@ async function retryChats() {
           class="conversation-header chat-glass"
         >
           <button
+            tabindex="-1"
+            data-ui-button="icon"
             ref="mobileBackButton"
             class="mobile-back"
             aria-label="назад к чатам"
@@ -2181,15 +2591,20 @@ async function retryChats() {
             <ArrowLeft :size="22" />
           </button>
           <component
-            :is="activeChat.group || activeChat.personId ? 'button' : 'div'"
+            tabindex="-1"
+            :is="activeDialog ? 'button' : 'div'"
             ref="chatInfoTrigger"
             class="chat-summary"
-            :aria-expanded="
-              activeChat.group || activeChat.personId ? !!panel : undefined
-            "
+            :aria-expanded="activeDialog ? !!panel : undefined"
             @click="openHeaderInfo"
           >
+            <span
+              v-if="activeChat.namePending"
+              class="ui-skeleton avatar-skeleton"
+              aria-hidden="true"
+            />
             <ChatAvatar
+              v-else
               :name="activeChat.name"
               :identity="activeChat.personId ?? activeChat.id"
               :kind="
@@ -2200,20 +2615,36 @@ async function retryChats() {
                     : undefined
               "
               :src="avatarUrl(activeChat.person?.avatar_key, avatarBase)"
+              :avatar-object-id="activeChat.avatarObjectId"
+              :read-group-avatar="messaging.avatarBlob"
             />
             <span class="summary-copy"
               ><strong
-                ><ProfileName
+                ><span
+                  v-if="activeChat.namePending"
+                  class="ui-skeleton name-skeleton"
+                  aria-hidden="true" />
+                <ProfileName
+                  v-else
                   :name="activeChat.name"
                   :verified="activeChat.person?.is_verified" /></strong
               ><small
+                v-if="activeChat.kind === 'DIRECT' || activeChat.subtitle"
                 role="status"
-                :class="{ 'sr-only': !peerTyping && !activeChat.subtitle }"
-                >{{ peerTyping ? "пишет…" : activeChat.subtitle }}</small
+                :aria-busy="activeChat.kind === 'DIRECT' && presencePending"
+                ><PresenceLabel
+                  v-if="activeChat.kind === 'DIRECT'"
+                  :activity="directPresence"
+                  :pending="presencePending"
+                  :now="presenceClock"
+                />
+                <template v-else>{{ activeChat.subtitle }}</template></small
               ></span
             >
           </component>
           <button
+            tabindex="-1"
+            data-ui-button="icon"
             v-if="activeChat.kind === 'SAVED'"
             class="conversation-search"
             type="button"
@@ -2226,6 +2657,8 @@ async function retryChats() {
         </header>
         <div v-if="savedSearchContext" class="saved-search-context chat-glass">
           <button
+            tabindex="-1"
+            data-ui-button="secondary"
             type="button"
             class="chat-action"
             @click="returnFromSavedSearch"
@@ -2245,18 +2678,26 @@ async function retryChats() {
           @scroll.passive="onHistoryScroll"
         >
           <template v-if="activeFeed">
-            <p
-              v-if="activeFeed?.busy && !activeFeed.loaded"
-              class="chat-day"
+            <div
+              v-if="activeFeed.busy && !activeFeed.loaded && !messages.length"
+              class="history-skeleton"
               role="status"
             >
-              загружаем историю…
-            </p>
+              <span class="sr-only">загружаем историю…</span>
+              <span
+                v-for="i in 5"
+                :key="i"
+                class="ui-skeleton"
+                aria-hidden="true"
+              />
+            </div>
             <div v-if="activeFeed?.problem" class="messaging-list-error">
               <p class="form-error" role="alert">
                 {{ activeFeed.problem.text }}
               </p>
               <button
+                tabindex="-1"
+                data-ui-button="secondary"
                 class="chat-action"
                 @click="messaging.readHistory(activeFeed.retryCursor)"
               >
@@ -2271,6 +2712,8 @@ async function retryChats() {
             </p>
           </template>
           <button
+            tabindex="-1"
+            data-ui-button="secondary"
             v-if="hasOlderMessages"
             class="chat-action history-action"
             @click="showOlderMessages"
@@ -2308,6 +2751,7 @@ async function retryChats() {
                 "
               >
                 <button
+                  tabindex="-1"
                   v-if="activeChat.group && message.senderId && !message.mine"
                   class="sender-avatar"
                   :class="{ 'sender-avatar-continued': !endsRun }"
@@ -2327,9 +2771,15 @@ async function retryChats() {
                 </button>
                 <div
                   class="message-bubble"
-                  :tabindex="
-                    hasMessageActions(message.confirmed) ? 0 : undefined
-                  "
+                  :class="{
+                    'album-bubble':
+                      message.groups?.length === 1 && message.groups[0].photos,
+                    'album-caption':
+                      !!message.text &&
+                      message.groups?.length === 1 &&
+                      message.groups[0].photos,
+                  }"
+                  tabindex="-1"
                   :aria-haspopup="
                     hasMessageActions(message.confirmed) ? 'menu' : undefined
                   "
@@ -2350,88 +2800,170 @@ async function retryChats() {
                   >
                     {{ participantName(message.senderId) }}
                   </span>
-                  <span class="message-text">{{ message.text }}</span>
                   <div
-                    v-if="
-                      message.confirmed ||
-                      message.pending?.status === 'sending' ||
-                      message.pending?.status === 'queued'
-                    "
-                    class="message-meta"
-                    :class="{
-                      'sr-only':
-                        !endsRun &&
-                        !message.mine &&
-                        !message.confirmed?.isEdited,
-                    }"
+                    v-if="message.confirmed && message.groups?.length"
+                    class="message-attachments"
                   >
-                    <time v-if="message.confirmed" :datetime="message.sentAt">
-                      <span v-if="message.confirmed.isEdited">изменено</span>
-                      {{ time }}
-                    </time>
-                    <span v-if="message.mine" class="message-receipt">
-                      <Transition name="receipt-icon">
-                        <span
-                          v-if="message.pending"
-                          key="pending"
-                          class="message-pending"
-                          role="status"
-                        >
-                          <Clock :size="13" aria-hidden="true" />
-                          <span class="sr-only">{{
-                            message.pending.status === "queued"
-                              ? "в очереди…"
-                              : "отправляется…"
-                          }}</span>
-                        </span>
-                        <component
-                          v-else-if="message.receiptStatus"
-                          :is="
-                            message.receiptStatus === 'sent'
-                              ? Check
-                              : CheckCheck
-                          "
-                          :key="message.receiptStatus"
-                          :size="13"
-                          role="img"
-                          :aria-label="RECEIPT_LABELS[message.receiptStatus]"
-                          :class="{
-                            'receipt-read': message.receiptStatus === 'read',
-                          }"
-                        >
-                          <title>
-                            {{ RECEIPT_LABELS[message.receiptStatus] }}
-                          </title>
-                        </component>
-                      </Transition>
-                    </span>
+                    <template
+                      v-for="group in message.groups"
+                      :key="group.objectId"
+                    >
+                      <PhotoAlbum
+                        v-if="group.photos"
+                        :photos="group.photos"
+                        :capture="messaging.captureThumbnail"
+                        :dialog-id="activeChat.id"
+                        :message-id="message.confirmed.messageId"
+                        :read="messaging.attachmentBlob"
+                      />
+                      <MessageAttachment
+                        v-else
+                        :dialog-id="activeChat.id"
+                        :message-id="message.confirmed.messageId"
+                        :object-id="group.objectId"
+                        :attachment="group.attachment"
+                        :read="messaging.attachmentBlob"
+                      />
+                    </template>
                   </div>
-                  <template v-else-if="message.pending">
-                    <p class="send-status form-error" role="alert">
-                      {{ message.pending.problem?.text }}
-                    </p>
-                    <button
-                      v-if="message.pending.status === 'retry'"
-                      class="chat-action send-action"
-                      @click="messaging.retrySend(activeChat.id, message.id)"
-                    >
-                      повторить отправку
-                    </button>
-                    <button
-                      v-if="message.pending.status === 'failed'"
-                      class="chat-action send-action"
-                      :disabled="!!draft.trim()"
-                      @click="
-                        messaging.editFailedSend(activeChat.id, message.id)
+                  <div
+                    v-else-if="message.pending?.upload"
+                    class="message-attachments"
+                  >
+                    <UploadProgress
+                      :batch="message.pending.upload"
+                      :stopped="!!message.pending.problem"
+                      @cancel="
+                        messaging.cancelUpload(activeChat.id, message.id)
                       "
+                    />
+                  </div>
+                  <p
+                    v-else-if="message.pending?.attachments.length"
+                    class="pending-attachments"
+                  >
+                    {{ attachmentSummary(message.pending.attachments) }}
+                  </p>
+                  <div class="message-body">
+                    <MessageText
+                      v-if="
+                        message.text && /https?:\/\/|www\./i.test(message.text)
+                      "
+                      :text="message.text"
+                      :message="message.confirmed"
+                      :preview="messaging.linkPreview"
+                    />
+                    <span v-else-if="message.text" class="message-text">{{
+                      message.text
+                    }}</span>
+                    <div
+                      v-if="
+                        message.confirmed ||
+                        message.pending?.status === 'sending' ||
+                        message.pending?.status === 'queued'
+                      "
+                      class="message-meta"
+                      :class="{
+                        'sr-only':
+                          !endsRun &&
+                          !message.mine &&
+                          !message.groups?.some((group) => group.photos) &&
+                          !message.confirmed?.isEdited,
+                      }"
                     >
-                      исправить текст
-                    </button>
-                  </template>
+                      <time v-if="message.confirmed" :datetime="message.sentAt">
+                        <span v-if="message.confirmed.isEdited">изменено</span>
+                        {{ time }}
+                      </time>
+                      <span v-if="message.mine" class="message-receipt">
+                        <Transition name="receipt-icon">
+                          <span
+                            v-if="message.pending"
+                            key="pending"
+                            class="message-pending"
+                            role="status"
+                          >
+                            <Clock :size="13" aria-hidden="true" />
+                            <span class="sr-only">{{
+                              message.pending.status === "queued"
+                                ? "в очереди…"
+                                : "отправляется…"
+                            }}</span>
+                          </span>
+                          <component
+                            v-else-if="message.receiptStatus"
+                            :is="
+                              message.receiptStatus === 'sent'
+                                ? Check
+                                : CheckCheck
+                            "
+                            :key="message.receiptStatus"
+                            :size="13"
+                            role="img"
+                            :aria-label="RECEIPT_LABELS[message.receiptStatus]"
+                            :class="{
+                              'receipt-read': message.receiptStatus === 'read',
+                            }"
+                          >
+                            <title>
+                              {{ RECEIPT_LABELS[message.receiptStatus] }}
+                            </title>
+                          </component>
+                        </Transition>
+                      </span>
+                    </div>
+                    <template v-else-if="message.pending">
+                      <p class="send-status form-error" role="alert">
+                        {{ message.pending.problem?.text }}
+                      </p>
+                      <button
+                        tabindex="-1"
+                        data-ui-button="secondary"
+                        v-if="message.pending.status === 'retry'"
+                        class="chat-action send-action"
+                        :disabled="
+                          !!retryDelay(message.pending.problem?.retryAt)
+                        "
+                        @click="messaging.retrySend(activeChat.id, message.id)"
+                      >
+                        {{
+                          retryDelay(message.pending.problem?.retryAt)
+                            ? `повторить через ${retryDelay(message.pending.problem?.retryAt)} с`
+                            : message.pending.upload?.fallback !== undefined
+                              ? "отправить как файл"
+                              : message.pending.upload
+                                ? "повторить загрузку"
+                                : "повторить отправку"
+                        }}
+                      </button>
+                      <button
+                        tabindex="-1"
+                        data-ui-button="secondary"
+                        v-if="
+                          message.pending.status === 'failed' &&
+                          !message.pending.upload
+                        "
+                        class="chat-action send-action"
+                        :disabled="!!message.text && !!draft.trim()"
+                        @click="
+                          messaging.editFailedSend(activeChat.id, message.id)
+                        "
+                      >
+                        {{
+                          message.pending.attachments.length
+                            ? message.text
+                              ? "вернуть подпись"
+                              : "убрать"
+                            : "исправить текст"
+                        }}
+                      </button>
+                    </template>
+                  </div>
                 </div>
               </div>
             </template>
           </ConversationHistoryList>
+          <TypingBubble :active="peerTyping" :authors="typingAuthors" />
         </div>
         <div ref="chatFooter" class="chat-footer">
           <div
@@ -2439,6 +2971,8 @@ async function retryChats() {
             class="history-end-control"
           >
             <button
+              tabindex="-1"
+              data-ui-button="icon"
               class="chat-action history-end-button chat-glass"
               type="button"
               :aria-label="
@@ -2460,14 +2994,23 @@ async function retryChats() {
           </div>
           <p
             v-if="!editing && messageTooLong"
-            class="composer-error form-error"
+            class="composer-error ui-field-error"
+            id="composer-length-error"
             role="alert"
           >
             в сообщении может быть до {{ MAX_MESSAGE_LENGTH }} символов.
           </p>
+          <p
+            v-if="attachmentError && !editing"
+            class="composer-error ui-field-error"
+            role="alert"
+          >
+            {{ attachmentError }}
+          </p>
           <form
             v-if="activeFeed"
             class="composer chat-glass"
+            data-ui-field="composer"
             :class="{ 'composer-editing': editing }"
             autocomplete="off"
             autocorrect="off"
@@ -2495,6 +3038,8 @@ async function retryChats() {
                   </p>
                 </div>
                 <button
+                  tabindex="-1"
+                  data-ui-button="icon"
                   type="button"
                   class="edit-cancel"
                   aria-label="отменить правку"
@@ -2518,14 +3063,21 @@ async function retryChats() {
                 autocomplete="off"
                 rows="3"
                 :readonly="editing.busy"
+                :aria-invalid="messageTooLong"
                 :aria-describedby="
-                  editing.conflict ? 'edit-conflict' : undefined
+                  [
+                    editing.conflict && 'edit-conflict',
+                    messageTooLong && 'composer-length-error',
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined
                 "
                 @keydown.ctrl.enter.prevent="submitMessage"
                 @keydown.meta.enter.prevent="submitMessage"
               />
             </template>
             <template v-else>
+              <AttachmentPicker @select="prepareAttachments" />
               <label class="sr-only" for="message-input">сообщение</label>
               <input
                 id="message-input"
@@ -2534,9 +3086,14 @@ async function retryChats() {
                 autocomplete="off"
                 placeholder="написать сообщение…"
                 @blur="messaging.stopTyping"
+                :aria-invalid="messageTooLong"
+                :aria-describedby="
+                  messageTooLong ? 'composer-length-error' : undefined
+                "
               />
             </template>
             <button
+              tabindex="-1"
               type="submit"
               :aria-label="editing ? 'сохранить правку' : 'отправить сообщение'"
               :disabled="
@@ -2580,12 +3137,23 @@ async function retryChats() {
             </button>
             <p
               v-if="editing && messageTooLong"
-              class="edit-error form-error"
+              class="edit-error ui-field-error"
+              id="composer-length-error"
               role="alert"
             >
               в сообщении может быть до {{ MAX_MESSAGE_LENGTH }} символов.
             </p>
           </form>
+        </div>
+        <div
+          v-if="fileDragDepth && canAttach"
+          class="attachment-drop chat-glass"
+          role="status"
+        >
+          <div>
+            <FileUp :size="36" aria-hidden="true" />
+            <strong>перетащи файлы сюда</strong>
+          </div>
         </div>
       </template>
       <div v-else class="empty-conversation">
@@ -2600,6 +3168,15 @@ async function retryChats() {
         </div>
       </div>
     </section>
+    <UploadConfirmation
+      v-if="attachmentDraft"
+      :uploads="attachmentDraft.uploads"
+      :as-files="attachmentDraft.asFiles"
+      :initial-caption="attachmentDraft.caption"
+      :enqueue="sendAttachments"
+      :auth-failure="messaging.authFailure"
+      @close="closeAttachments"
+    />
     <div
       id="message-actions"
       ref="messageMenu"
@@ -2680,7 +3257,11 @@ async function retryChats() {
             <span>{{ participantName(reader.readerId) }}</span>
           </li>
         </ul>
-        <p v-if="readers.busy" role="status">загружаем читателей…</p>
+        <LoadingRows
+          v-if="readers.busy"
+          label="загружаем читателей"
+          :count="readers.items.size ? 1 : 2"
+        />
         <p v-else-if="readers.problem" class="form-error" role="alert">
           {{ readers.problem }}
         </p>
@@ -2689,6 +3270,8 @@ async function retryChats() {
         </p>
         <div class="confirmation-actions">
           <button
+            tabindex="-1"
+            data-ui-button="secondary"
             v-if="readers.cursor || readers.problem"
             class="chat-action"
             type="button"
@@ -2698,6 +3281,8 @@ async function retryChats() {
             {{ readers.problem ? "повторить" : "показать ещё" }}
           </button>
           <button
+            tabindex="-1"
+            data-ui-button="secondary"
             class="chat-action"
             type="button"
             autofocus
@@ -2724,6 +3309,8 @@ async function retryChats() {
       </p>
       <div class="confirmation-actions">
         <button
+          tabindex="-1"
+          data-ui-button="secondary"
           type="button"
           class="chat-action"
           autofocus
@@ -2733,6 +3320,8 @@ async function retryChats() {
           отмена
         </button>
         <button
+          tabindex="-1"
+          data-ui-button="danger"
           type="button"
           class="chat-action confirm-danger"
           :disabled="deletion?.busy"
@@ -2750,6 +3339,7 @@ async function retryChats() {
           class="chat-info-sheet"
         >
           <ChatInfoPanel
+            ref="infoPanel"
             :key="activeDialog.dialogId + '/' + (panel.personId ?? '')"
             :dialog="activeDialog"
             :person-id="panel.personId"
@@ -2777,7 +3367,7 @@ async function retryChats() {
     />
     <Transition
       name="chat-modal"
-      :css="!isMobile"
+      :css="!reducedMotion.matches"
       @before-leave="startModalLeave"
       @after-leave="finishModalLeave"
     >
@@ -2816,6 +3406,8 @@ async function retryChats() {
           tabindex="-1"
         >
           <button
+            tabindex="-1"
+            data-ui-button="icon"
             class="modal-close"
             aria-label="закрыть"
             :disabled="saveBusy"
@@ -2823,61 +3415,117 @@ async function retryChats() {
           >
             <X :size="20" />
           </button>
-          <ChatAvatar
-            v-if="profile"
-            class="own-avatar"
-            :name="profileName(profile)"
-            :identity="profile.user_id"
-            :src="avatarUrl(profile.avatar_key, avatarBase)"
-          />
-          <h2>
-            <ProfileName
-              :name="profile?.display_name || 'мой профиль'"
-              :verified="profile?.is_verified"
+          <div v-if="profileLoading" class="profile-skeleton" role="status">
+            <span class="sr-only">загружаем профиль…</span>
+            <span class="ui-skeleton avatar-skeleton" aria-hidden="true" />
+            <span class="ui-skeleton name-skeleton" aria-hidden="true" />
+            <span class="ui-skeleton preview-skeleton" aria-hidden="true" />
+            <div
+              v-for="field in ['theme', 'name', 'nick', 'bio']"
+              :key="field"
+              class="loading-field"
+              aria-hidden="true"
+            >
+              <span class="ui-skeleton name-skeleton" />
+              <span class="ui-skeleton field-skeleton" />
+              <template v-if="field === 'nick'">
+                <span class="ui-skeleton preview-skeleton" />
+                <span class="ui-skeleton name-skeleton" />
+              </template>
+            </div>
+            <span class="ui-skeleton field-skeleton" aria-hidden="true" />
+          </div>
+          <template v-else>
+            <ChatAvatar
+              v-if="profile"
+              class="own-avatar"
+              :name="profileName(profile)"
+              :identity="profile.user_id"
+              :src="avatarUrl(profile.avatar_key, avatarBase)"
             />
-          </h2>
-          <p class="profile-email">{{ user?.email }}</p>
-          <form v-if="profile" class="profile-form" @submit.prevent="save">
-            <fieldset class="appearance-options">
-              <legend>тема оформления</legend>
-              <SegmentedControl
-                class="appearance-choices"
-                label="тема оформления"
-                :options="APPEARANCES"
-                :model-value="selectedAppearance"
+            <h2>
+              <ProfileName
+                :name="profile?.display_name || 'мой профиль'"
+                :verified="profile?.is_verified"
+              />
+            </h2>
+            <p class="profile-email">{{ user?.email }}</p>
+            <form v-if="profile" class="profile-form" @submit.prevent="save">
+              <fieldset class="appearance-options">
+                <legend>тема оформления</legend>
+                <SegmentedControl
+                  class="appearance-choices"
+                  label="тема оформления"
+                  :options="APPEARANCES"
+                  :model-value="selectedAppearance"
+                  :disabled="saveBusy || shiftingAppearance"
+                  @update:model-value="chooseAppearance"
+                />
+              </fieldset>
+              <label class="field-label"
+                >имя<input
+                  v-model="editName"
+                  data-ui-field="text"
+                  :readonly="saveBusy"
+                  required
+                  minlength="1"
+                  maxlength="64" /></label
+              ><label class="field-label"
+                >ник<input
+                  v-model="editUsername"
+                  data-ui-field="text"
+                  placeholder="@sasha_fox"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :aria-invalid="!!usernameError"
+                  :aria-describedby="
+                    usernameError
+                      ? 'profile-username-error'
+                      : 'profile-username-hint'
+                  "
+                  @input="usernameError = ''"
+                  :readonly="saveBusy"
+              /></label>
+              <p
+                v-if="usernameError"
+                id="profile-username-error"
+                class="ui-field-error"
+                role="alert"
+              >
+                {{ usernameError }}
+              </p>
+              <p v-else id="profile-username-hint" class="messaging-notice">
+                по точному @нику тебя можно найти через «новый чат».
+              </p>
+              <label class="field-label"
+                >о себе<textarea
+                  v-model="editBio"
+                  data-ui-field="multiline"
+                  :readonly="saveBusy"
+                  maxlength="255"
+                />
+              </label>
+              <p v-if="saveError" class="form-error" role="alert">
+                {{ saveError }}
+              </p>
+              <button
+                tabindex="-1"
+                class="form-submit"
+                data-ui-button="primary"
                 :disabled="saveBusy"
-                @update:model-value="chooseAppearance"
-              />
-            </fieldset>
-            <label class="field-label"
-              >имя<input
-                v-model="editName"
-                :readonly="saveBusy"
-                required
-                minlength="1"
-                maxlength="64" /></label
-            ><label class="field-label"
-              >ник<input
-                v-model="editUsername"
-                :readonly="saveBusy"
-                minlength="3"
-                maxlength="32" /></label
-            ><label class="field-label"
-              >о себе<textarea
-                v-model="editBio"
-                :readonly="saveBusy"
-                maxlength="255"
-              />
-            </label>
-            <p v-if="saveError" class="form-error" role="alert">
-              {{ saveError }}
-            </p>
-            <button class="form-submit" :disabled="saveBusy">
-              {{ saveBusy ? "сохраняем…" : "сохранить" }}
-            </button>
-          </form>
-          <p v-else class="form-pending">не удалось загрузить профиль.</p>
-          <button class="logout-button" :disabled="saveBusy" @click="signOut">
+              >
+                {{ saveBusy ? "сохраняем…" : "сохранить" }}
+              </button>
+            </form>
+            <p v-else class="form-pending">не удалось загрузить профиль.</p>
+          </template>
+          <button
+            tabindex="-1"
+            class="logout-button"
+            :disabled="saveBusy"
+            @click="signOut"
+          >
             выйти из аккаунта
           </button>
         </section>

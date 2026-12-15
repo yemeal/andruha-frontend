@@ -48,7 +48,12 @@ defineSlots<{
 
 const list = ref<HTMLElement>();
 const listStart = ref(0);
-const listWidth = ref(0);
+// При раскрытии профиля ширина меняется каждый кадр. Параметры виртуального
+// списка зависят только от числа символов, помещающихся в строке.
+const estimatedLineLength = ref(0);
+function lineLength(width: number) {
+  return Math.max(16, Math.floor((Math.min(450, width * 0.83) - 30) / 7));
+}
 const focused = ref<string>();
 const requested = ref<string>();
 let releaseFrame: number | undefined;
@@ -67,10 +72,9 @@ const itemKey = computed(() => {
 const virtualizer = useVirtualizer<HTMLElement, HTMLElement>(
   computed(() => {
     const messages = props.messages;
-    const listInlineSize =
-      listWidth.value || props.viewport?.clientWidth || 320;
-    const width = Math.min(480, listInlineSize * 0.75);
-    const charactersPerLine = Math.max(16, Math.floor((width - 30) / 7));
+    const charactersPerLine =
+      estimatedLineLength.value ||
+      lineLength(props.viewport?.clientWidth ?? 320);
     const keys = [
       focused.value,
       requested.value,
@@ -90,16 +94,20 @@ const virtualizer = useVirtualizer<HTMLElement, HTMLElement>(
       getItemKey: itemKey.value,
       estimateSize: (index: number) => {
         const { message, day, startsRun, endsRun } = renderEntry(index);
-        const lines = Math.max(
-          1,
-          Math.ceil(message.text.length / charactersPerLine),
-        );
+        // До первого замера учитываем время и отметки в последней строке текста.
+        const edited = message.confirmed?.isEdited;
+        const timeChars = endsRun || message.mine || edited ? 6 : 0;
+        const metaChars = timeChars + (message.mine ? 3 : 0) + (edited ? 9 : 0);
+        const paragraphs = message.text.split("\n");
+        const lines = paragraphs.reduce((total, text, i) => {
+          const length =
+            text.length + (i === paragraphs.length - 1 ? metaChars : 0);
+          return total + Math.max(1, Math.ceil(length / charactersPerLine));
+        }, 0);
         const authorHeight = props.group && !message.mine && startsRun ? 21 : 0;
-        const metaHeight =
-          endsRun || message.mine || message.confirmed?.isEdited ? 20 : 0;
         const dateHeight = day ? 36 : 0;
         const gap = index === messages.length - 1 ? 0 : endsRun ? 11 : 4;
-        return 23 + 21 * lines + authorHeight + metaHeight + dateHeight + gap;
+        return 20 + 21 * lines + authorHeight + dateHeight + gap;
       },
       measureElement: (element, entry, instance) =>
         entry?.borderBoxSize?.[0]?.blockSize ??
@@ -205,7 +213,7 @@ function updateGeometry() {
       viewport.getBoundingClientRect().top +
       viewport.scrollTop,
   );
-  listWidth.value = list.value.clientWidth;
+  estimatedLineLength.value = lineLength(list.value.clientWidth);
 }
 
 const resize = new ResizeObserver(updateGeometry);
@@ -257,7 +265,7 @@ function scrollToEnd(smooth: boolean) {
   return true;
 }
 
-defineExpose({ mountMessage, scrollToEnd });
+defineExpose({ list, mountMessage, scrollToEnd });
 
 onUnmounted(() => {
   resize.disconnect();
