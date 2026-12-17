@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { preview } from "vite";
 
@@ -148,6 +149,7 @@ try {
     serviceWorkers: "block",
   });
   const errors = [];
+  const sent = Promise.withResolvers();
   page.on("pageerror", (error) => {
     errors.push(error.message);
     console.error(error.message);
@@ -163,6 +165,19 @@ try {
         json: { url: origin + "art/fox-front.webp", expiresAt: date },
       });
     if (!path.startsWith("/api/")) return route.continue();
+    if (
+      path === dialogs + direct.dialogId + "/messages/" + message.messageId &&
+      route.request().method() === "PATCH"
+    )
+      return route.fulfill({
+        json: {
+          ...message,
+          text: route.request().postDataJSON().text,
+          version: 2,
+          isEdited: true,
+          editedAt: new Date().toISOString(),
+        },
+      });
     if (path.endsWith("/auth/register"))
       return route.fulfill({ status: 201, json: { userId: user } });
     if (path.endsWith("/auth/login")) {
@@ -185,6 +200,13 @@ try {
     const send = (frame) => socket.send(JSON.stringify(frame));
     socket.onMessage(async (data) => {
       const frame = JSON.parse(data);
+      if (frame.type === "message.send.v1") {
+        sent.resolve(frame.payload.text);
+        return send({
+          type: "command.accepted.v1",
+          requestId: frame.requestId,
+        });
+      }
       if (frame.type === "sync.request.v1")
         return send({
           type: "sync.page.v1",
@@ -211,7 +233,11 @@ try {
     });
     send({
       type: "connection.ready.v1",
-      payload: { presenceAvailable: true, syncAvailable: true },
+      payload: {
+        presenceAvailable: true,
+        syncAvailable: true,
+        sendAvailable: true,
+      },
     });
   });
   const find = (selector) => page.locator(selector);
@@ -272,6 +298,73 @@ try {
     if (hold) await page.waitForTimeout(120);
     await touch(cancel ? "touchCancel" : "touchEnd", []);
     await settle();
+  }
+
+  async function checkScrollBoundary(selector) {
+    // Имитируем доступную прокрутку документа за краем экрана iOS.
+    const overflow = await page.addStyleTag({
+      content: "body::after { content: ''; display: block; height: 110vh }",
+    });
+    const area = await find(selector).boundingBox();
+    const x = area.x + area.width / 2;
+    const y = area.y + area.height / 2;
+    await swipe(x, y, 0, -150, { hold: true });
+    assert.equal(await page.evaluate(() => scrollY), 0, selector);
+    // У длинного списка тот же жест должен прокручивать содержимое.
+    const tail = await page.addStyleTag({
+      content:
+        selector +
+        "::after { content: ''; display: block; height: 110vh; flex: none }",
+    });
+    await find(selector).evaluate((list) => (list.scrollTop = 0));
+    await swipe(x, y, 0, -150, { hold: true });
+    assert.ok(
+      await find(selector).evaluate((list) => list.scrollTop > 0),
+      selector,
+    );
+    assert.equal(await page.evaluate(() => scrollY), 0, selector);
+    await tail.evaluate((el) => el.remove());
+    await overflow.evaluate((el) => el.remove());
+  }
+
+  async function checkKeyboard() {
+    const frames = await page.evaluate(async () => {
+      const field = document.querySelector("#message-input");
+      const bounds = (selector) =>
+        document.querySelector(selector).getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const full = viewport.height;
+      const frame = () => new Promise(requestAnimationFrame);
+      async function sample(height, offsetTop, event) {
+        Object.defineProperties(viewport, {
+          height: { configurable: true, value: height },
+          offsetTop: { configurable: true, value: offsetTop },
+        });
+        if (event) viewport.dispatchEvent(new Event(event));
+        await frame();
+        await frame();
+        const composer = bounds(".composer");
+        return [
+          bounds(".conversation-header").top - offsetTop,
+          height + offsetTop - composer.bottom,
+          composer.top - bounds(".history-entry-last .message-bubble").bottom,
+        ].map(Math.round);
+      }
+      const initial = await sample(full, 0);
+      field.focus();
+      const resized = await sample(full - 320, 0, "resize");
+      // Safari может сообщить о прокрутке уже после движения клавиатуры.
+      const shifted = await sample(full - 320, 250);
+      const opened = await sample(full - 320, 320, "scroll");
+      field.blur();
+      const closed = await sample(full, 0);
+      delete viewport.height;
+      delete viewport.offsetTop;
+      viewport.dispatchEvent(new Event("resize"));
+      return { initial, resized, shifted, opened, closed };
+    });
+    for (const [phase, gaps] of Object.entries(frames))
+      assert.deepEqual(gaps, frames.initial, phase);
   }
 
   await page.goto(origin);
@@ -341,6 +434,7 @@ try {
   await gone(".modal-backdrop");
   await visible('main[data-theme="light"]');
   await shot("04-chats");
+  await checkScrollBoundary(".chat-list");
   console.log("landing → app, profile loading, rapid theme taps OK");
 
   await open(direct);
@@ -359,6 +453,8 @@ try {
   await visible(".summary-copy [data-online]");
   assert.equal(await titleY(), initialY);
   await shot("06-direct");
+  await checkScrollBoundary(".conversation-messages");
+  await checkKeyboard();
   await swipe(60, 300, 18, 190);
   await swipe(30, 420, 39);
   await swipe(30, 420, 160, 1, { cancel: true });
@@ -396,6 +492,10 @@ try {
   });
   await visible(".upload-confirmation");
   await shot("15-file");
+  const caption = find(".upload-confirmation textarea");
+  await caption.press("End");
+  await caption.press("Shift+Enter");
+  assert.equal(await caption.inputValue(), "черновик\n");
   await swipe(36, 380);
   await gone(".upload-confirmation");
   await visible(".chat-summary");
@@ -411,6 +511,30 @@ try {
   await gone(".chat-summary");
   await open(direct);
   assert.equal(await find("#message-input").inputValue(), "черновик");
+  await find(".message-bubble").press("Shift+F10");
+  await tap(page.getByRole("menuitem", { name: "редактировать" }));
+  const composer = find("#message-input");
+  await composer.fill("правка");
+  await composer.press("Shift+Enter");
+  await page.keyboard.insertText("вторая строка");
+  await composer.press("Enter");
+  await gone(".composer-editing");
+  assert.equal(
+    await find(".message-text").textContent(),
+    "правка\nвторая строка",
+  );
+  assert.equal(await composer.inputValue(), "черновик");
+  await composer.press("End");
+  await composer.press("Shift+Enter");
+  await page.keyboard.insertText("продолжение");
+  assert.equal(await composer.inputValue(), "черновик\nпродолжение");
+  await composer.press("Enter");
+  assert.equal(await composer.inputValue(), "");
+  assert.equal(
+    await Promise.race([sent.promise, delay(5000, undefined, { ref: false })]),
+    "черновик\nпродолжение",
+  );
+  console.log("viewport, scroll boundaries, Enter and Shift+Enter OK");
   await tap(".mobile-back");
   await gone(".chat-summary");
   console.log(
