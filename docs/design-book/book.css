@@ -624,6 +624,89 @@ select,
   grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
   align-items: start;
 }
+#media-loading { scroll-margin-top: 24px; }
+.media-example {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+  padding: clamp(14px, 2.4vw, 26px);
+  border-radius: 20px;
+  background: #eeeff5;
+  --chat-motion-dialog: 240ms;
+  --chat-motion-page: 320ms;
+  --chat-motion-ease: cubic-bezier(0.25, 0.54, 0.36, 1);
+  --chat-motion-spring: cubic-bezier(0.25, 0.54, 0.36, 1.11);
+}
+.media-example figure { margin: 0; min-width: 0; }
+.media-example figcaption {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.media-example figcaption span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--subtle);
+}
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  border-radius: 15px;
+  overflow: hidden;
+}
+.media-example .photo-tile,
+.demo-cover {
+  display: block;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1;
+  border: none;
+  padding: 0;
+  background: #d3ddfa;
+}
+.media-example .photo-tile { cursor: zoom-in; }
+.media-example .photo-tile:hover img { filter: brightness(0.92); }
+.media-example .photo-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.media-example .photo-tile img,
+.demo-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.demo-cover { background: #b7dbe3; }
+.demo-grid .photo-tile:last-child { background: #f4dbc4; }
+.demo-cover svg,
+.demo-chat time {
+  position: absolute;
+  bottom: 7px;
+  color: white;
+  border-radius: 15px;
+  background: #13162988;
+}
+.demo-cover svg { left: 7px; padding: 5px; width: 26px; }
+.demo-chat time { right: 7px; font-size: 11px; padding: 2px 6px; }
+.demo-chat {
+  display: flex;
+  justify-content: end;
+  background: var(--texture) center / cover;
+  border-radius: 15px;
+  padding: 12px;
+}
+.demo-chat .photo-tile {
+  width: min(62%, 206px);
+  border-radius: 16px;
+  overflow: hidden;
+}
+#media-demo-viewer { display: contents; }
+#media-demo-viewer dialog { border-radius: 0; }
+#media-demo-viewer .attachment-name { display: block; font-size: 14px; }
+#media-demo-viewer footer { font-size: 14px; color: #ddd; }
+@media (max-width: 740px) {
+  .media-example { grid-template-columns: 1fr; }
+}
 .album-grid .photo-mat {
   height: clamp(240px, 28vw, 360px);
   background-color: #edeef3;

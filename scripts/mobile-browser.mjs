@@ -420,9 +420,9 @@ try {
   await open(group);
   await visible(".photo-tile img");
   await tap(find(".photo-tile").first());
-  await visible(".photo-stage img");
+  await visible(".photo-stage img:not(.pending-poster)");
   await swipe(290, 400, -160);
-  const photo = find(".photo-stage img");
+  const photo = find(".photo-stage img:not(.pending-poster)");
   assert.equal(await photo.getAttribute("alt"), attachments[1].fileName);
   await photo.evaluate(async (img) => {
     await img.decode();

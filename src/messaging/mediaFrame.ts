@@ -1,5 +1,5 @@
 import { ApiError } from "../api";
-import type { Attachment, AttachmentReader } from "./media";
+import type { Attachment, AttachmentReader, MediaVariant } from "./media";
 
 export type MediaFrame = {
   item: Attachment;
@@ -34,12 +34,19 @@ export async function loadFrame(
   dialogId: string,
   messageId: string,
   signal: AbortSignal,
+  variant: MediaVariant = "original",
 ) {
   if (frame.loading || frame.url || signal.aborted) return;
   frame.error = undefined;
   frame.loading = true;
   try {
-    const blob = await read(dialogId, messageId, frame.item.objectId, signal);
+    const blob = await read(
+      dialogId,
+      messageId,
+      frame.item.objectId,
+      signal,
+      variant,
+    );
     if (signal.aborted || !blob) return;
     frame.blob = blob;
     frame.url = URL.createObjectURL(blob);

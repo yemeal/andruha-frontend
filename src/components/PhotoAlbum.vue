@@ -1,13 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  Image,
-  Play,
-  RotateCw,
-} from "@lucide/vue";
+import { ChevronLeft, ChevronRight, Image, Play, RotateCw } from "@lucide/vue";
 import {
   failedFrame,
   loadFrame,
@@ -16,26 +9,14 @@ import {
   type MediaFrame,
 } from "../messaging/mediaFrame";
 import { photoLayout } from "../messaging/photoLayout";
-import { activeViewer } from "../ui/mediaTransition";
-import VideoPreview from "./VideoPreview.vue";
 import MediaViewer from "./MediaViewer.vue";
-import {
-  saveAttachment,
-  type Attachment,
-  type AttachmentReader,
-} from "../messaging/media";
+import { type Attachment, type AttachmentReader } from "../messaging/media";
 
 const props = defineProps<{
   dialogId: string;
   messageId: string;
   photos: readonly Attachment[];
   read: AttachmentReader;
-  capture?: (
-    id: string,
-    messageId: string,
-    objectId: string,
-    source: HTMLVideoElement | HTMLImageElement,
-  ) => void;
 }>();
 type Tile = MediaFrame & {
   index: number;
@@ -44,7 +25,8 @@ type Tile = MediaFrame & {
 };
 
 const surface = ref<HTMLElement>();
-const viewing = ref(false);
+const original = ref<MediaFrame>();
+let reader: AbortController | undefined;
 const saveData = (
   navigator as Navigator & { connection?: { saveData?: boolean } }
 ).connection?.saveData;
@@ -96,6 +78,7 @@ async function load(tile: Tile) {
     props.dialogId,
     props.messageId,
     controller.signal,
+    "preview",
   );
   if (tile.error) tile.ratio ||= 1;
 }
@@ -128,7 +111,6 @@ function dimensions(tile: Tile, width: number, height: number) {
 function photoLoaded(event: Event, tile: Tile) {
   const img = event.target as HTMLImageElement;
   dimensions(tile, img.naturalWidth, img.naturalHeight);
-  props.capture?.(props.dialogId, props.messageId, tile.item.objectId, img);
 }
 
 function failed(tile: Tile) {
@@ -136,25 +118,33 @@ function failed(tile: Tile) {
   tile.ratio ||= 1;
 }
 
+function releaseOriginal() {
+  reader?.abort();
+  reader = undefined;
+  if (original.value) releaseFrame(original.value);
+  original.value = undefined;
+}
+
 function open(tile: Tile) {
-  if (!tile.url) {
-    if (tile.blob) return saveAttachment(tile.blob, tile.item);
-    if (!controller) showVisible();
-    void load(tile);
-    if (tile.kind !== "видео") return;
-  }
+  releaseOriginal();
   selected.value = tile.index;
-  viewing.value = true;
+  original.value = mediaFrame(tile.item);
+  reader = new AbortController();
+  void loadFrame(
+    original.value,
+    props.read,
+    props.dialogId,
+    props.messageId,
+    reader.signal,
+  );
 }
 
 function move(step: number) {
-  const index = selected.value + step;
-  if (!tiles.value[index]) return;
-  selected.value = index;
-  if (!current.value.error) void load(current.value);
+  const tile = tiles.value[selected.value + step];
+  if (tile) open(tile);
 }
 function close() {
-  viewing.value = false;
+  releaseOriginal();
   if (!visible) release();
 }
 
@@ -163,7 +153,7 @@ onMounted(() => {
     ([entry]) => {
       visible = entry.isIntersecting;
       if (visible) showVisible();
-      else if (!viewing.value) release();
+      else if (!original.value) release();
     },
     { rootMargin: hasVideo ? "0px" : "160px" },
   );
@@ -171,6 +161,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   observer?.disconnect();
+  releaseOriginal();
   release();
 });
 </script>
@@ -197,25 +188,14 @@ onBeforeUnmount(() => {
       data-ui-button="icon"
       :style="{ inset: layout.insets[tile.index] }"
       :aria-label="
-        (tile.error || 'открыть ' + tile.kind) +
-        ' ' +
-        (tile.item.fileName || tile.index + 1)
+        'открыть ' + tile.kind + ' ' + (tile.item.fileName || tile.index + 1)
       "
       :aria-busy="tile.loading"
       :disabled="!tile.url && !tile.error && tile.kind !== 'видео'"
       @click.stop="open(tile)"
     >
-      <VideoPreview
-        v-if="tile.url && tile.kind === 'видео'"
-        :src="tile.url"
-        :single="single"
-        :suspended="!!activeViewer"
-        @frame="capture?.(dialogId, messageId, tile.item.objectId, $event)"
-        @dimensions="(width, height) => dimensions(tile, width, height)"
-        @error="failed(tile)"
-      />
       <img
-        v-else-if="tile.url"
+        v-if="tile.url"
         :src="tile.url"
         :alt="tile.item.fileName || 'фото'"
         draggable="false"
@@ -223,24 +203,29 @@ onBeforeUnmount(() => {
         @error="failed(tile)"
       />
       <span v-else-if="tile.error" class="photo-error">
-        <Download v-if="tile.blob" :size="18" aria-hidden="true" />
-        <RotateCw v-else :size="18" aria-hidden="true" />{{ tile.error }}
+        <RotateCw :size="18" aria-hidden="true" />открыть оригинал
       </span>
       <span v-else-if="tile.loading" class="ui-skeleton" aria-hidden="true" />
-      <Play v-else-if="tile.kind === 'видео'" :size="26" aria-hidden="true" />
-      <Image v-else :size="24" aria-hidden="true" />
+      <Image v-else-if="tile.kind !== 'видео'" :size="24" aria-hidden="true" />
+      <Play
+        v-if="tile.kind === 'видео' && !tile.error"
+        class="play"
+        fill="currentColor"
+        :size="26"
+        aria-hidden="true"
+      />
     </button>
 
     <MediaViewer
-      v-if="viewing"
+      v-if="original"
       :kind="current.kind"
-      :attachment="current"
+      :attachment="original"
+      :poster="current.url"
       @retry="open(current)"
       :thumbnail="thumbnail"
       @closed="close"
       @move="move"
-      @error="failed(current)"
-      @frame="capture?.(dialogId, messageId, current.item.objectId, $event)"
+      @error="failedFrame(original)"
     >
       <template v-if="!single" #footer>
         <button
@@ -336,6 +321,14 @@ onBeforeUnmount(() => {
 }
 .single .photo-tile img {
   object-fit: contain;
+}
+.play {
+  position: absolute;
+  color: white;
+  padding: 10px;
+  box-sizing: content-box;
+  background: #13162988;
+  border-radius: 50%;
 }
 .photo-error {
   display: grid;

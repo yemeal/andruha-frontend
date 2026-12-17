@@ -13,7 +13,10 @@ const MEDIA_TOTALS = 0;
 const OPEN_TIMEOUT = 1500;
 
 type OriginalKey = [dialogId: string, messageId: string, objectId: string];
-export type MediaKey = OriginalKey | [...OriginalKey, variant: "thumb320-v1"];
+// Старые оригиналы и локальные миниатюры остаются доступны без миграции.
+export type MediaKey =
+  | OriginalKey
+  | [...OriginalKey, variant: "thumb320-v1" | "thumbnail" | "preview"];
 type Usage = { key: MediaKey; size: number; used: number };
 type Totals = { bytes: number; count: number };
 export type CachedHistory = {

@@ -122,13 +122,14 @@ const inventory = [
   ["components/UploadConfirmation.vue",333,"button","кнопка","отменить выбранные файлы","composer","button|@click=cancel|type=button",true],
   ["components/UploadConfirmation.vue",343,"button","кнопка","загрузить и отправить выбранные файлы","composer","button|type=submit",true],
   ["components/UploadProgress.vue",48,"button","иконка","отменить загрузку сообщения","bubbles","button|:aria-label=stopped ? 'убрать вложения' : 'отменить загрузку'|@click=emit('cancel')|class=upload-cancel|type=button",true],
-  ["components/PhotoAlbum.vue",227,"button","иконка","открыть фото или видео","#photos","button|:aria-label=(tile.error || 'открыть ' + tile.kind) + ' ' + (tile.item.fileName || tile.index + 1)|@click=open(tile)|class=photo-tile|type=button",true],
-  ["components/MediaViewer.vue",139,"dialog","окно","просмотр фото и видео","#photos","dialog|:aria-label='просмотр ' + kind|@click=dismiss|class=photo-viewer"],
-  ["components/PhotoAlbum.vue",288,"button","иконка","скачать фото или видео","#photos","button|:aria-label='скачать: ' + (current.item.fileName || current.kind)|@click=current.blob && saveAttachment(current.blob, current.item)|type=button",true],
-  ["components/MediaViewer.vue",156,"button","иконка","закрыть просмотр","#photos","button|:aria-label='закрыть ' + kind|@click=dismiss|type=button",true],
-  ["components/PhotoAlbum.vue",300,"button","кнопка","повторить загрузку или скачать оригинал","#photos","button|@click=open(current)|type=button",true],
-  ["components/PhotoAlbum.vue",310,"button","иконка","предыдущее вложение","#photos","button|:aria-label='предыдущее ' + (tiles[selected - 1]?.kind || current.kind)|@click=move(-1)|type=button",true],
-  ["components/PhotoAlbum.vue",325,"button","иконка","следующее вложение","#photos","button|:aria-label='следующее ' + (tiles[selected + 1]?.kind || current.kind)|@click=move(1)|type=button",true],
+  ["components/SharedTile.vue",85,"button","иконка","миниатюра в профиле","#photos","button|:aria-label=(video ? 'открыть видео ' : 'открыть фото ') + (item.attachment?.fileName ?? '')|@click=open|class=photo-tile|type=button",true],
+  ["components/PhotoAlbum.vue",182,"button","иконка","превью фото или видео в чате","#photos","button|:aria-label='открыть ' + tile.kind + ' ' + (tile.item.fileName || tile.index + 1)|@click=open(tile)|class=photo-tile|type=button",true],
+  ["components/MediaViewer.vue",244,"dialog","окно","просмотр фото и видео","#photos","dialog|:aria-label='просмотр ' + kind|@click=dismiss|class=photo-viewer"],
+  ["components/MediaViewer.vue",265,"button","иконка","дождаться оригинала и скачать","#photos","button|:aria-label='скачать: ' + label|@click=download|type=button",true],
+  ["components/MediaViewer.vue",277,"button","иконка","закрыть просмотр","#photos","button|:aria-label='закрыть ' + kind|@click=dismiss|type=button",true],
+  ["components/MediaViewer.vue",318,"button","кнопка","повторить загрузку или скачать оригинал","#photos","button|@click=attachment.blob ? saveAttachment(attachment.blob, attachment.item) : emit('retry')|type=button",true],
+  ["components/PhotoAlbum.vue",231,"button","иконка","предыдущее вложение","#photos","button|:aria-label='предыдущее ' + (tiles[selected - 1]?.kind || current.kind)|@click=move(-1)|type=button",true],
+  ["components/PhotoAlbum.vue",246,"button","иконка","следующее вложение","#photos","button|:aria-label='следующее ' + (tiles[selected + 1]?.kind || current.kind)|@click=move(1)|type=button",true],
   ["components/VideoPlayer.vue",295,"input","ползунок","перемотка","#photos","input|aria-label=перемотка|class=video-seek|type=range"],
   ["components/VideoPlayer.vue",314,"button","иконка","воспроизведение и пауза","#photos","button|:aria-label=playLabel|@click=togglePlay|class=video-action|type=button",true],
   ["components/VideoPlayer.vue",331,"button","иконка","включить или выключить звук","#photos","button|:aria-label=soundLabel|@click=toggleSound|class=video-action|type=button",true],
@@ -143,7 +144,7 @@ const inventory = [
   ["components/ChatInfoPanel.vue",687,"button","кнопка","убрать фото группы","group-settings","button|@click=askConfirmation({ type: 'avatar', objectId: null })|class=info-action danger|type=button",true]
 ];
 const componentUses = [
-  ["SharedTile",[["components/SharedContent.vue",257]]],
+  ["SharedTile",[["components/SharedContent.vue",292]]],
   ["MessageText",[["pages/Messenger.vue",2845]]],
   ["SharedContent",[["components/ChatInfoPanel.vue",452],["components/ChatInfoPanel.vue",632]]],
   ["AttachmentPicker",[["pages/Messenger.vue",2871]]],
@@ -152,10 +153,10 @@ const componentUses = [
   ["ConversationHistoryList",[["pages/Messenger.vue",2523]]],
   ["DialogueSwipeGame",[["pages/Landing.vue",659]]],
   ["MemeSpoiler",[["pages/Landing.vue",632],["pages/Landing.vue",639],["pages/Landing.vue",646]]],
-  ["PhotoAlbum",[["pages/Messenger.vue",2811],["components/SharedTile.vue",67]]],
-  ["MediaViewer",[["components/PhotoAlbum.vue",270],["components/MessageText.vue",222]]],
-  ["VideoPreview",[["components/PhotoAlbum.vue",244]]],
-  ["VideoPlayer",[["components/MediaViewer.vue",179]]],
+  ["PhotoAlbum",[["pages/Messenger.vue",2811]]],
+  ["MediaViewer",[["components/PhotoAlbum.vue",219],["components/SharedTile.vue",104],["components/MessageText.vue",222]]],
+  ["VideoPreview",[]],
+  ["VideoPlayer",[["components/MediaViewer.vue",300]]],
   ["MessageAttachment",[["pages/Messenger.vue",2813]]],
   ["NewChatDialog",[["pages/Messenger.vue",2765]]],
   ["LoadingRows",[["pages/Messenger.vue",2394],["pages/Messenger.vue",3227],["components/NewChatDialog.vue",371],["components/ProfileLookup.vue",60],["components/SavedSearchDialog.vue",157],["components/SavedSearchDialog.vue",170]]],
@@ -195,7 +196,7 @@ const pictograms = [
   ["самолётик","<svg\n                class=\"composer-send-plane\"\n                width=\"22\"\n                height=\"22\"\n                viewBox=\"0 0 24 24\"\n                aria-hidden=\"true\"\n                focusable=\"false\"\n              >\n                <path\n                  d=\"M21 3.5 10.4 13.6 3.2 9.7 21 3.5Z\"\n                  fill=\"currentColor\"\n                  opacity=\".8\"\n                />\n                <path\n                  d=\"M21 3.5 14.7 21 10.4 13.6 21 3.5Z\"\n                  fill=\"currentColor\"\n                  opacity=\".35\"\n                />\n                <path\n                  d=\"M21 3.5 14.7 21 10.4 13.6 3.2 9.7 21 3.5ZM21 3.5 10.4 13.6\"\n                  fill=\"none\"\n                  stroke=\"currentColor\"\n                  stroke-width=\"1.5\"\n                  stroke-linecap=\"round\"\n                  stroke-linejoin=\"round\"\n                />\n              </svg>",["Messenger"]]
 ];
 const handledSurfaces = [
-  ["components/MediaViewer.vue",168,"div|@click=dismiss|class=photo-stage"],
+  ["components/MediaViewer.vue",289,"div|@click=dismiss|class=photo-stage"],
   ["components/VideoPlayer.vue",266,"video|:aria-label=label|@click=clickFrame"],
   ["pages/Messenger.vue",2584,"div|@click=onMessageMenuClick|aria-label=действия с сообщением|class=message-actions chat-glass|role=menu"]
 ];

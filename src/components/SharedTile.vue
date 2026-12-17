@@ -24,6 +24,7 @@ const image = ref("");
 const video = computed(() =>
   props.item.attachment?.mediaType.startsWith("video/"),
 );
+let observer: IntersectionObserver | undefined;
 const controller = new AbortController();
 async function refresh() {
   if (image.value) return;
@@ -39,8 +40,19 @@ async function refresh() {
     /* Без миниатюры по-прежнему можно открыть оригинал. */
   }
 }
-onMounted(refresh);
+onMounted(() => {
+  observer = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer?.disconnect();
+      void refresh();
+    },
+    { root: button.value?.closest(".info-scroll"), rootMargin: "140px 0px" },
+  );
+  if (button.value) observer.observe(button.value);
+});
 onBeforeUnmount(() => {
+  observer?.disconnect();
   controller.abort();
   close();
   if (image.value) URL.revokeObjectURL(image.value);
@@ -67,17 +79,6 @@ function close() {
   reader = undefined;
   if (current.value) releaseFrame(current.value);
   current.value = undefined;
-}
-function capture(source: HTMLImageElement | HTMLVideoElement) {
-  if (!current.value || image.value) return;
-  props.messaging.captureThumbnail(
-    props.dialogId,
-    props.item.messageId,
-    current.value.item.objectId,
-    source,
-    props.item,
-  );
-  void refresh();
 }
 </script>
 <template>
@@ -106,7 +107,6 @@ function capture(source: HTMLImageElement | HTMLVideoElement) {
     :attachment="current"
     :thumbnail="button"
     :poster="image"
-    @frame="capture"
     @error="failedFrame(current)"
     @retry="load"
     @closed="close"

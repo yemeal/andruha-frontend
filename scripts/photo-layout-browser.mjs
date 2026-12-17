@@ -113,11 +113,12 @@ async function serve(route) {
   if (path.startsWith("/photo/")) {
     const key = path.split("/").at(-1);
     const clip = photos.get(key).clip;
-    if (clip) {
+    if (clip && !url.searchParams.has("poster")) {
       clip.reads++;
       return route.fulfill({ contentType: "video/mp4", body: clip.bytes });
     }
     const { width: w, height: h } = photos.get(key);
+    if (clip) clip.posters++;
     const hue = (Number(key.slice(-3)) * 101) % 360;
     return route.fulfill({
       contentType: "image/svg+xml",
@@ -129,9 +130,16 @@ async function serve(route) {
   }
   if (!path.startsWith("/api/")) return route.continue();
   if (path.endsWith("/download")) {
+    const key = path.split("/").at(-2);
+    const poster = url.searchParams.get("variant") === "preview";
+    if (poster && photos.get(key).clip?.invalid)
+      return route.fulfill({
+        status: 422,
+        json: { code: "variant_unavailable" },
+      });
     return route.fulfill({
       json: {
-        url: origin + "photo/" + path.split("/").at(-2),
+        url: origin + "photo/" + key + (poster ? "?poster" : ""),
         expiresAt: date,
       },
     });
@@ -256,7 +264,7 @@ async function checkPlayer(browser) {
   const tile = page.locator(
     '.photo-tile[aria-label="открыть видео кадр-5.mp4"]',
   );
-  await tile.locator(".video-time").waitFor();
+  await tile.locator("img").waitFor();
   await tile.click();
   await checkZoom(page, tile, true, "video-opening");
   const viewer = page.getByRole("dialog");
@@ -523,7 +531,11 @@ async function checkVideos(browser) {
       mediaType: "video/mp4",
       sizeBytes: bytes.length,
     });
-    photos.get(file.objectId).clip = { bytes, reads: 0 };
+    Object.assign(photos.get(file.objectId), {
+      clip: { bytes, reads: 0, posters: 0, invalid: index === 1 },
+      width: bytes === vertical ? 360 : 704,
+      height: bytes === vertical ? 640 : 396,
+    });
     return item;
   }
   const invalid = clip(1, Buffer.from("invalid"));
@@ -543,24 +555,10 @@ async function checkVideos(browser) {
   await page.route("**/*", serve);
   await page.goto(origin + "app");
   await page.getByText("избранное", { exact: true }).first().click();
-  const preview = row(landscape).locator(".video-preview");
-  await preview.waitFor();
-  await page.waitForFunction(
-    (video) => !video.paused && video.currentTime > 0,
-    await preview.elementHandle(),
-  );
-  assert.ok(
-    await preview.evaluate(
-      (v) => v.muted && v.loop && v.playsInline && !v.controls,
-    ),
-  );
-  const timer = row(landscape).locator(".video-time");
-  const initial = await timer.textContent();
-  assert.match(initial, /^0:\d\d$/);
-  await page.waitForFunction(
-    ([el, first]) => el.textContent !== first,
-    [await timer.elementHandle(), initial],
-  );
+  const preview = row(landscape).locator(".photo-tile img");
+  await preview.evaluate((image) => image.decode());
+  assert.equal(await page.locator(".photo-tile video").count(), 0);
+  assert.equal(photos.get(landscape.attachmentIds[0]).clip.posters, 1);
   for (const [width, height] of [
     [1440, 900],
     [390, 844],
@@ -571,15 +569,15 @@ async function checkVideos(browser) {
     for (const item of [portrait, landscape]) {
       const bubble = row(item).locator(".message-bubble");
       await bubble.scrollIntoViewIfNeeded();
-      await bubble.locator(".video-time").waitFor();
+      await bubble.locator(".photo-tile img").waitFor();
       const size = await bubble.evaluate(async (el) => {
         await new Promise((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         );
-        const video = el.querySelector("video");
+        const video = el.querySelector(".photo-tile img");
         const frame = video.getBoundingClientRect();
         const meta = el.querySelector(".message-meta").getBoundingClientRect();
-        const timer = el.querySelector(".video-time").getBoundingClientRect();
+        const timer = el.querySelector(".play").getBoundingClientRect();
         return {
           width: frame.width,
           height: frame.height,
@@ -616,6 +614,7 @@ async function checkVideos(browser) {
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  for (const item of samples) assert.equal(reads(item), 0);
   await row(landscape).locator(".photo-tile").tap();
   const viewer = page.getByRole("dialog", { name: "просмотр видео" });
   const player = viewer.locator("video");
@@ -626,11 +625,7 @@ async function checkVideos(browser) {
   assert.ok(
     await player.evaluate((v) => !v.muted && !v.controls && v.playsInline),
   );
-  assert.ok(
-    await page
-      .locator(".video-preview")
-      .evaluateAll((videos) => videos.every((v) => v.paused)),
-  );
+  assert.equal(await page.locator(".photo-tile video").count(), 0);
   if (process.argv[3])
     await page.screenshot({ path: process.argv[3] + "/video-player.png" });
   const download = page.waitForEvent("download");
@@ -640,11 +635,10 @@ async function checkVideos(browser) {
   assert.deepEqual(await readFile(await saved.path()), horizontal);
   await page.keyboard.press("Escape");
   await player.waitFor({ state: "detached" });
-  await page.waitForFunction((v) => !v.paused, await preview.elementHandle());
+  await preview.waitFor();
   assert.equal(reads(landscape), 1);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await row(landscape).locator(".video-play").waitFor();
-  assert.ok(await preview.evaluate((v) => v.paused));
+  await row(landscape).locator(".play").waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await row(portrait).locator(".photo-tile").click();
   await player.waitFor();
@@ -671,7 +665,7 @@ async function checkVideos(browser) {
   await page.setViewportSize({ width: 390, height: 844 });
   await row(album).scrollIntoViewIfNeeded();
   assert.equal(await row(album).locator(".photo-album").count(), 1);
-  await row(album).locator(".video-time").waitFor();
+  await row(album).locator(".photo-tile img").first().waitFor();
   await row(album).locator(".photo-tile").first().click();
   await checkTouchPlayer(page, viewer);
   await viewer.getByRole("button", { name: "следующее фото" }).click();
@@ -680,9 +674,13 @@ async function checkVideos(browser) {
   await page.keyboard.press("Escape");
   await page.locator(".photo-viewer[open]").waitFor({ state: "hidden" });
   await row(invalid).scrollIntoViewIfNeeded();
-  await row(invalid)
-    .getByRole("button", { name: /скачать видео/ })
+  await row(invalid).getByText("открыть оригинал").click();
+  await viewer
+    .getByRole("button", { name: "скачать видео", exact: true })
     .waitFor();
+  await viewer.getByRole("button", { name: "закрыть видео" }).click();
+  await viewer.waitFor({ state: "detached" });
+  assert.equal(reads(invalid), 1);
   await preview.waitFor({ state: "detached" });
   assert.equal(await row(original).locator(".message-attachment").count(), 1);
   assert.equal(reads(original), 0);
@@ -711,7 +709,7 @@ async function checkVideos(browser) {
   await saver.close();
   await checkPlayer(browser);
   console.log(
-    "MP4: пропорции, таймер, автозапуск, просмотр, скачивание, смешанный альбом и резервное отображение OK",
+    "MP4: пропорции, статичная обложка без загрузки MP4, просмотр, скачивание, смешанный альбом и резервное отображение OK",
   );
 }
 
@@ -883,10 +881,17 @@ try {
   await last.locator(".photo-tile").nth(2).click();
   const viewer = last.getByRole("dialog");
   await viewer.waitFor();
-  const frame = viewer.locator(".photo-stage img");
+  const frame = viewer.locator(".photo-stage img:not(.pending-poster)");
   const album = messages.at(-1);
   assert.equal(await frame.getAttribute("alt"), album.attachments[2].fileName);
   await viewer.getByRole("button", { name: "следующее фото" }).click();
+  await viewer
+    .locator(
+      '.photo-stage img:not(.pending-poster)[alt="' +
+        album.attachments[3].fileName +
+        '"]',
+    )
+    .waitFor();
   assert.equal(await frame.getAttribute("alt"), album.attachments[3].fileName);
   assert.equal(
     await frame.evaluate((img) => getComputedStyle(img).objectFit),
