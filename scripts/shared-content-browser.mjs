@@ -171,8 +171,9 @@ try {
     page.setDefaultTimeout(6500);
     const calls = {
       history: 0,
-      tickets: 0,
-      objects: 0,
+      tickets: { thumbnail: 0, preview: 0, original: 0 },
+      objects: { thumbnail: 0, preview: 0, original: 0 },
+      batches: 0,
       previews: 0,
       shared: [],
       external: 0,
@@ -186,20 +187,35 @@ try {
         return route.abort();
       }
       if (p.startsWith("/fixture/")) {
-        calls.objects++;
+        const variant = p.split("/")[2];
+        calls.objects[variant]++;
+        const width = { thumbnail: 320, preview: 960, original: 1920 }[variant];
         const hue = (Number(p.slice(-2)) * 95) % 360;
         return route.fulfill({
           contentType: "image/svg+xml",
-          body: `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="450"><rect width="100%" height="100%" fill="hsl(${hue} 40% 54%)"/><circle cx="56%" cy="40%" r="110" fill="#ffffff66"/><path d="M0,450 L300,160 L640,430 V450" fill="#19194966"/></svg>`,
+          body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width * 0.7}"><rect width="100%" height="100%" fill="hsl(${hue} 40% 54%)"/><circle cx="56%" cy="40%" r="110" fill="#ffffff66"/><path d="M0,450 L300,160 L640,430 V450" fill="#19194966"/></svg>`,
         });
       }
       if (!p.startsWith("/api/")) return route.continue();
       if (p === path + "/messages") calls.history++;
+      if (p === path + "/attachments/thumbnails") {
+        const items = route.request().postDataJSON();
+        assert.ok(items.length >= 1 && items.length <= 6);
+        calls.batches++;
+        calls.tickets.thumbnail += items.length;
+        return route.fulfill({
+          json: items.map(({ objectId }) => ({
+            url: origin + "fixture/thumbnail/" + objectId,
+            expiresAt: date,
+          })),
+        });
+      }
       if (p.endsWith("/download")) {
-        calls.tickets++;
+        const variant = url.searchParams.get("variant") ?? "original";
+        calls.tickets[variant]++;
         return route.fulfill({
           json: {
-            url: origin + "fixture/" + p.split("/").at(-2),
+            url: origin + "fixture/" + variant + "/" + p.split("/").at(-2),
             expiresAt: date,
           },
         });
@@ -332,7 +348,13 @@ try {
       .locator(".publication-viewer[open]")
       .waitFor({ state: "hidden" });
     await page.locator(".message-bubble .photo-tile img").nth(5).waitFor();
-    const counts = [calls.history, calls.tickets, calls.objects];
+    const historyReads = calls.history;
+    function expectMedia(thumbnail, preview, original) {
+      assert.equal(calls.history, historyReads);
+      assert.deepEqual(calls.tickets, { thumbnail, preview, original });
+      assert.deepEqual(calls.objects, { thumbnail, preview, original });
+    }
+    expectMedia(0, 6, 0);
     await page.locator(".chat-summary").click();
     const panel = page.locator(".shared-content");
     await panel.locator(".photo-tile img").nth(5).waitFor();
@@ -355,7 +377,9 @@ try {
       element.closest(".info-scroll").scrollTo(0, 10000),
     );
     await panel.locator(".photo-tile").nth(6).waitFor();
-    assert.deepEqual([calls.history, calls.tickets, calls.objects], counts);
+    await panel.locator(".photo-tile img").nth(7).waitFor();
+    expectMedia(8, 6, 0);
+    assert.ok(calls.batches < 8);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const warm = panel.locator(".photo-tile").nth(4);
     await warm.click();
@@ -363,7 +387,8 @@ try {
     const viewer = panel.locator(".photo-viewer[open]");
     await viewer.locator(".photo-stage img").waitFor();
     assert.equal(await panel.locator(".photo-album").count(), 0);
-    assert.deepEqual([calls.history, calls.tickets, calls.objects], counts);
+    await viewer.locator(".photo-stage img:not(.pending-poster)").waitFor();
+    expectMedia(8, 6, 1);
     await page.keyboard.press("Escape");
     await checkTileZoom(page, warm, false);
     await viewer.waitFor({ state: "detached" });
@@ -371,26 +396,35 @@ try {
     const gate = new Promise((resolve) => {
       release = resolve;
     });
-    await page.route("**/fixture/" + id(94), async (route) => {
+    await page.route("**/fixture/original/" + id(94), async (route) => {
       await gate;
       await route.fallback();
     });
     const cold = panel.locator(".photo-tile").nth(6);
     await cold.click();
+    const saving = page.waitForEvent("download");
     try {
       await checkTileZoom(page, cold, true);
+      await viewer.locator(".pending-poster").waitFor();
+      await viewer.getByRole("button", { name: /скачать/ }).click();
+      assert.equal(
+        await viewer
+          .getByRole("button", { name: /скачать/ })
+          .getAttribute("aria-busy"),
+        "true",
+      );
     } finally {
       release();
     }
     await panel.locator(".photo-viewer[open] .photo-stage img").waitFor();
-    const saving = page.waitForEvent("download");
-    await viewer.getByRole("button", { name: /скачать/ }).click();
-    assert.equal((await saving).suggestedFilename(), photos[0].fileName);
+    const saved = await saving;
+    assert.equal(saved.suggestedFilename(), photos[0].fileName);
+    assert.match(await readFile(await saved.path(), "utf8"), /width="1920"/);
     await page.keyboard.press("Escape");
     await panel.locator(".photo-viewer[open]").waitFor({ state: "hidden" });
     await cold.locator("img").waitFor();
-    await page.route("**/fixture/" + id(95), (route) => {
-      calls.objects++;
+    await page.route("**/fixture/original/" + id(95), (route) => {
+      calls.objects.original++;
       return route.fulfill({
         contentType: "video/mp4",
         body: Buffer.from(clip),
@@ -436,9 +470,8 @@ try {
     ]);
     assert.equal(calls.external, 0);
     assert.equal(calls.previews, 1);
-    assert.equal(calls.history, counts[0]);
-    assert.equal(calls.tickets, counts[1] + 2);
-    assert.equal(calls.objects, counts[2] + 2);
+    expectMedia(8, 6, 3);
+    console.log("Галерея", calls.tickets, "пакетов", calls.batches);
     const cover = await readFile(
       new URL("../public/group-cover-fox.webp", import.meta.url),
       { encoding: "base64" },

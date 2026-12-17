@@ -31,7 +31,13 @@ import {
   type CachedHistory,
 } from "./browserCache";
 import { createMediaCache } from "./mediaCache";
-import { fetchMedia, MediaUploadError, type Attachment } from "./media";
+import {
+  fetchMedia,
+  MediaUploadError,
+  type Attachment,
+  type MediaVariant,
+} from "./media";
+import { createMediaDownloads } from "./mediaDownloads";
 import {
   uploadAttachments,
   uploadBatch,
@@ -131,6 +137,7 @@ function withPreview(
 export function createMessagingSession(sessionExpired: () => void) {
   const controller = new AbortController();
   const http = messagingHttp(controller.signal);
+  const downloadMedia = createMediaDownloads(http);
   const activeId = ref<string | null>(null);
   const cards = reactive(new Map<string, Dialog>());
   const order = ref<string[]>([]);
@@ -1407,7 +1414,8 @@ export function createMessagingSession(sessionExpired: () => void) {
       messageId: string,
       objectId: string,
       signal: AbortSignal,
-    ) => attachmentBlob(id, messageId, objectId, signal, item);
+      variant?: MediaVariant,
+    ) => attachmentBlob(id, messageId, objectId, signal, variant, item);
   }
 
   function canReadAttachment(
@@ -1436,83 +1444,31 @@ export function createMessagingSession(sessionExpired: () => void) {
     return !!feed?.loaded && !!message?.attachmentIds.includes(objectId);
   }
 
-  const thumbnailWork = new Map<string, Promise<Blob | undefined>>();
-  function captureThumbnail(
-    id: string,
-    messageId: string,
-    objectId: string,
-    source: HTMLVideoElement | HTMLImageElement,
-    shared?: SharedItem,
-  ) {
-    const taskId = JSON.stringify([id, messageId, objectId]);
-    if (
-      !canReadAttachment(id, messageId, objectId, shared) ||
-      thumbnailWork.has(taskId)
-    )
-      return;
-    const key: [string, string, string, "thumb320-v1"] = [
-      id,
-      messageId,
-      objectId,
-      "thumb320-v1",
-    ];
-    const revision = accessRevision;
-    const job = media
-      .cached(key, controller.signal)
-      .then(async (hit) => {
-        if (hit) return hit;
-        if (
-          !source.isConnected ||
-          revision !== accessRevision ||
-          !canReadAttachment(id, messageId, objectId, shared)
-        )
-          return;
-        const video = source instanceof HTMLVideoElement;
-        const width = video ? source.videoWidth : source.naturalWidth;
-        const height = video ? source.videoHeight : source.naturalHeight;
-        if (!width || !height) return;
-        const scale = Math.min(1, 320 / Math.max(width, height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(width * scale));
-        canvas.height = Math.max(1, Math.round(height * scale));
-        const context = canvas.getContext("2d");
-        if (!context) return;
-        context.drawImage(source, 0, 0, canvas.width, canvas.height);
-        const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, "image/webp", 0.76),
-        );
-        if (
-          !blob ||
-          revision !== accessRevision ||
-          !canReadAttachment(id, messageId, objectId, shared)
-        )
-          return;
-        media.remember(key, blob);
-        return blob;
-      })
-      .catch(() => undefined)
-      .finally(() => thumbnailWork.delete(taskId));
-    thumbnailWork.set(taskId, job);
-  }
-
   async function attachmentBlob(
     id: string,
     messageId: string,
     objectId: string,
     signal: AbortSignal,
+    variant: MediaVariant = "original",
     shared?: SharedItem,
   ) {
     try {
       if (!canReadAttachment(id, messageId, objectId, shared))
         throw new ApiError(404, "not_found", "");
+      const key: [string, string, string] = [id, messageId, objectId];
       return await media.read(
-        [id, messageId, objectId],
+        variant === "original" ? key : [...key, variant],
         signal,
-        async (request) =>
-          fetchMedia(
-            await http.attachmentDownload(id, messageId, objectId, request),
-            request,
-          ),
+        async (request) => {
+          if (variant === "thumbnail") {
+            const legacy = await media.cached([...key, "thumb320-v1"], request);
+            if (legacy) return legacy;
+          }
+          return downloadMedia(
+            { id, messageId, objectId, signal: request },
+            variant,
+          );
+        },
       );
     } catch (cause) {
       if (!signal.aborted) authFailure(cause);
@@ -1998,16 +1954,11 @@ export function createMessagingSession(sessionExpired: () => void) {
     attachmentBlob,
     sharedPage,
     sharedReader,
-    captureThumbnail,
     async thumbnail(id: string, item: SharedItem, signal: AbortSignal) {
       const { objectId, messageId } = item;
       if (!objectId || !canReadAttachment(id, messageId, objectId, item))
         return;
-      const pending = thumbnailWork.get(
-        JSON.stringify([id, messageId, objectId]),
-      );
-      if (pending) await pending;
-      return media.cached([id, messageId, objectId, "thumb320-v1"], signal);
+      return attachmentBlob(id, messageId, objectId, signal, "thumbnail", item);
     },
     linkPreview,
     onSharedChange(listener: (message: MessageSnapshot) => void) {

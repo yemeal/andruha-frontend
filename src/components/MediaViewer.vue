@@ -34,6 +34,35 @@ const emit = defineEmits<{
 }>();
 
 const src = computed(() => props.attachment?.url ?? props.src);
+const decoded = ref<string>();
+const showPoster = computed(
+  () =>
+    !!props.poster &&
+    props.kind === "фото" &&
+    !!src.value &&
+    decoded.value !== src.value,
+);
+watch(
+  [src, () => props.poster, () => props.kind],
+  async ([url, poster], _, cleanup) => {
+    decoded.value = undefined;
+    if (!url || !poster || props.kind !== "фото") return;
+    const image = new Image();
+    let active = true;
+    cleanup(() => {
+      active = false;
+      image.removeAttribute("src");
+    });
+    image.src = url;
+    try {
+      await image.decode();
+      if (active) decoded.value = url;
+    } catch {
+      if (active) emit("error");
+    }
+  },
+  { immediate: true },
+);
 const label = computed(
   () => props.attachment?.item.fileName || props.label || props.kind,
 );
@@ -44,6 +73,29 @@ let motion: ReturnType<typeof animateMedia>;
 let waitForFrame: number | undefined;
 const preparing = ref(false);
 const closing = ref(false);
+const saving = ref(false);
+
+function download() {
+  const frame = props.attachment;
+  if (!frame || closing.value) return;
+  if (frame.blob) saveAttachment(frame.blob, frame.item);
+  else if (frame.loading) saving.value = true;
+}
+
+watch(
+  () => props.attachment,
+  () => {
+    saving.value = false;
+  },
+);
+watch(
+  () => props.attachment?.loading,
+  (loading) => {
+    if (loading || !saving.value) return;
+    saving.value = false;
+    if (props.attachment?.blob) download();
+  },
+);
 
 function resetMotion() {
   window.clearTimeout(waitForFrame);
@@ -78,6 +130,7 @@ async function frameReady() {
 
 function dismiss() {
   if (closing.value) return;
+  saving.value = false;
   closing.value = true;
   viewer.value?.querySelector("video")?.pause();
   if (preparing.value || !mediaMotionEnabled()) viewer.value?.close();
@@ -90,7 +143,21 @@ function move(step: -1 | 1) {
 }
 
 function photoReady(event: Event) {
+  if (props.poster) fitPhoto(event.target as HTMLImageElement);
   emit("frame", event.target as HTMLImageElement);
+  void frameReady();
+}
+
+function fitPhoto(image: HTMLImageElement) {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  // Одни границы для временного кадра и оригинала, в том числе при повороте экрана.
+  if (width && height) {
+    image.style.width = `min(100cqw, ${(100 * width) / height}cqh)`;
+  }
+}
+
+function posterReady(event: Event) {
+  fitPhoto(event.target as HTMLImageElement);
   void frameReady();
 }
 
@@ -132,9 +199,12 @@ function touchEnd(event: TouchEvent) {
   if (event.cancelable) event.preventDefault();
 }
 
-watch(src, (_, previous) => {
-  if (previous && !closing.value) resetMotion();
-});
+watch(
+  () => props.attachment?.item.objectId ?? props.src,
+  (_, previous) => {
+    if (previous && !closing.value) resetMotion();
+  },
+);
 
 onMounted(() => {
   const dialog = viewer.value!;
@@ -142,9 +212,16 @@ onMounted(() => {
   preparing.value = !!props.thumbnail && mediaMotionEnabled();
   // Медленный декодер не должен блокировать закрытие и скачивание.
   if (preparing.value)
-    waitForFrame = window.setTimeout(() => (preparing.value = false), 300);
+    waitForFrame = window.setTimeout(() => {
+      preparing.value = false;
+      openingPlaceholder.value = false;
+    }, 300);
   dialog.showModal();
   if (preparing.value && !src.value) {
+    if (props.poster) {
+      openingPlaceholder.value = true;
+      return;
+    }
     // Если оригинал в пути, раскрываем миниатюру или заглушку из той же плитки.
     // Сохраняем её до конца перехода, даже если ответ пришёл во время анимации.
     startFrame = requestAnimationFrame(() => {
@@ -190,10 +267,9 @@ onBeforeUnmount(() => {
           tabindex="-1"
           data-ui-button="icon"
           :aria-label="'скачать: ' + label"
-          :disabled="!attachment.blob"
-          @click="
-            attachment.blob && saveAttachment(attachment.blob, attachment.item)
-          "
+          :disabled="saving || (!attachment.blob && !attachment.loading)"
+          :aria-busy="saving"
+          @click="download"
         >
           <Download :size="21" aria-hidden="true" />
         </button>
@@ -230,8 +306,9 @@ onBeforeUnmount(() => {
         @error="emit('error')"
       />
       <img
-        v-else-if="!openingPlaceholder && src"
+        v-else-if="!openingPlaceholder && !showPoster && src"
         :key="src"
+        :class="{ 'full-photo': !!poster }"
         :src="src"
         :alt="label"
         @load="photoReady"
@@ -253,10 +330,12 @@ onBeforeUnmount(() => {
       </template>
       <img
         v-else-if="poster"
+        :key="poster"
         :src="poster"
-        alt=""
+        :alt="label"
         class="pending-poster"
-        aria-hidden="true"
+        @load="posterReady"
+        @error="openingPlaceholder = false"
       />
       <slot v-else name="fallback">
         <span class="ui-skeleton" role="status">
@@ -335,12 +414,12 @@ onBeforeUnmount(() => {
   max-height: 100%;
   object-fit: contain;
 }
-.photo-stage:has(.video-player, iframe) {
+.photo-stage:has(.video-player, iframe, .pending-poster, .full-photo) {
   container-type: size;
 }
 @media (prefers-reduced-motion: no-preference) {
   .photo-stage .video-player,
-  .photo-stage img {
+  .photo-stage img:not(.full-photo) {
     animation: reveal-photo 150ms ease-out;
   }
   @keyframes reveal-photo {

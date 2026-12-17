@@ -2811,7 +2811,6 @@ function retry() {
                       <PhotoAlbum
                         v-if="group.photos"
                         :photos="group.photos"
-                        :capture="messaging.captureThumbnail"
                         :dialog-id="activeChat.id"
                         :message-id="message.confirmed.messageId"
                         :read="messaging.attachmentBlob"

@@ -1,4 +1,5 @@
 import { readFile, readdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import vue from "@vitejs/plugin-vue";
 
@@ -7,6 +8,13 @@ function designBook(): Plugin {
   return {
     name: "andruha-design-book",
     apply: "build",
+    buildStart() {
+      this.emitFile({
+        type: "chunk",
+        id: fileURLToPath(new URL("media-demo.js", root)),
+        fileName: "design-book/media-demo.js",
+      });
+    },
     async generateBundle() {
       const images = await readdir(new URL("images/", root));
       const files = [

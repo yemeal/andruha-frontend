@@ -1,5 +1,5 @@
 import { ApiError, authenticated, type PublicProfile } from "../api";
-import type { Attachment, DownloadTicket } from "./media";
+import type { Attachment, DownloadTicket, MediaVariant } from "./media";
 
 const prefix = "/api/v1/dialogues";
 const view = "groups-v1";
@@ -216,10 +216,25 @@ export function messagingHttp(signal: AbortSignal) {
       messageId: string,
       objectId: string,
       signal: AbortSignal,
+      variant: MediaVariant = "original",
     ) =>
       json<DownloadTicket>(
-        messagePath(id, messageId) + `/attachments/${objectId}/download`,
+        messagePath(id, messageId) +
+          `/attachments/${objectId}/download` +
+          (variant === "original" ? "" : `?variant=${variant}`),
         { signal, cache: "no-store" },
+      ),
+    thumbnailTickets: (
+      id: string,
+      items: { messageId: string; objectId: string }[],
+    ) =>
+      json<(DownloadTicket | { code: string })[]>(
+        `${prefix}/${id}/attachments/thumbnails`,
+        {
+          method: "POST",
+          body: JSON.stringify(items),
+          cache: "no-store",
+        },
       ),
     avatarDownload: (id: string, signal: AbortSignal) =>
       json<DownloadTicket>(`${prefix}/${id}/avatar/download`, {
