@@ -22,6 +22,7 @@ export function releaseFrame(frame: MediaFrame) {
 }
 
 export function failedFrame(frame: MediaFrame) {
+  frame.loading = false;
   if (!frame.url) return;
   URL.revokeObjectURL(frame.url);
   frame.url = undefined;

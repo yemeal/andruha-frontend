@@ -43,7 +43,7 @@ const showPoster = computed(
     decoded.value !== src.value,
 );
 watch(
-  [src, () => props.poster],
+  [src, () => props.poster, () => props.kind],
   async ([url, poster], _, cleanup) => {
     decoded.value = undefined;
     if (!url || !poster || props.kind !== "фото") return;
@@ -330,6 +330,7 @@ onBeforeUnmount(() => {
       </template>
       <img
         v-else-if="poster"
+        :key="poster"
         :src="poster"
         :alt="label"
         class="pending-poster"

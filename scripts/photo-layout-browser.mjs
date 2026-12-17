@@ -264,7 +264,7 @@ async function checkPlayer(browser) {
   const tile = page.locator(
     '.photo-tile[aria-label="открыть видео кадр-5.mp4"]',
   );
-  await tile.locator("img").waitFor();
+  await tile.locator(".video-time").waitFor();
   await tile.click();
   await checkZoom(page, tile, true, "video-opening");
   const viewer = page.getByRole("dialog");
@@ -555,10 +555,24 @@ async function checkVideos(browser) {
   await page.route("**/*", serve);
   await page.goto(origin + "app");
   await page.getByText("избранное", { exact: true }).first().click();
-  const preview = row(landscape).locator(".photo-tile img");
-  await preview.evaluate((image) => image.decode());
-  assert.equal(await page.locator(".photo-tile video").count(), 0);
-  assert.equal(photos.get(landscape.attachmentIds[0]).clip.posters, 1);
+  const preview = row(landscape).locator(".video-preview");
+  await preview.waitFor();
+  await page.waitForFunction(
+    (video) => !video.paused && video.currentTime > 0,
+    await preview.elementHandle(),
+  );
+  assert.ok(
+    await preview.evaluate(
+      (v) => v.muted && v.loop && v.playsInline && !v.controls,
+    ),
+  );
+  const timer = row(landscape).locator(".video-time");
+  const initial = await timer.textContent();
+  assert.match(initial, /^0:\d\d$/);
+  await page.waitForFunction(
+    ([el, first]) => el.textContent !== first,
+    [await timer.elementHandle(), initial],
+  );
   for (const [width, height] of [
     [1440, 900],
     [390, 844],
@@ -569,15 +583,15 @@ async function checkVideos(browser) {
     for (const item of [portrait, landscape]) {
       const bubble = row(item).locator(".message-bubble");
       await bubble.scrollIntoViewIfNeeded();
-      await bubble.locator(".photo-tile img").waitFor();
+      await bubble.locator(".video-time").waitFor();
       const size = await bubble.evaluate(async (el) => {
         await new Promise((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         );
-        const video = el.querySelector(".photo-tile img");
+        const video = el.querySelector("video");
         const frame = video.getBoundingClientRect();
         const meta = el.querySelector(".message-meta").getBoundingClientRect();
-        const timer = el.querySelector(".play").getBoundingClientRect();
+        const timer = el.querySelector(".video-time").getBoundingClientRect();
         return {
           width: frame.width,
           height: frame.height,
@@ -614,7 +628,7 @@ async function checkVideos(browser) {
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const item of samples) assert.equal(reads(item), 0);
+  assert.equal(reads(original), 0);
   await row(landscape).locator(".photo-tile").tap();
   const viewer = page.getByRole("dialog", { name: "просмотр видео" });
   const player = viewer.locator("video");
@@ -625,7 +639,11 @@ async function checkVideos(browser) {
   assert.ok(
     await player.evaluate((v) => !v.muted && !v.controls && v.playsInline),
   );
-  assert.equal(await page.locator(".photo-tile video").count(), 0);
+  assert.ok(
+    await page
+      .locator(".video-preview")
+      .evaluateAll((videos) => videos.every((v) => v.paused)),
+  );
   if (process.argv[3])
     await page.screenshot({ path: process.argv[3] + "/video-player.png" });
   const download = page.waitForEvent("download");
@@ -635,10 +653,11 @@ async function checkVideos(browser) {
   assert.deepEqual(await readFile(await saved.path()), horizontal);
   await page.keyboard.press("Escape");
   await player.waitFor({ state: "detached" });
-  await preview.waitFor();
+  await page.waitForFunction((v) => !v.paused, await preview.elementHandle());
   assert.equal(reads(landscape), 1);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await row(landscape).locator(".play").waitFor();
+  await row(landscape).locator(".video-play").waitFor();
+  assert.ok(await preview.evaluate((v) => v.paused));
   await page.setViewportSize({ width: 1440, height: 900 });
   await row(portrait).locator(".photo-tile").click();
   await player.waitFor();
@@ -665,7 +684,7 @@ async function checkVideos(browser) {
   await page.setViewportSize({ width: 390, height: 844 });
   await row(album).scrollIntoViewIfNeeded();
   assert.equal(await row(album).locator(".photo-album").count(), 1);
-  await row(album).locator(".photo-tile img").first().waitFor();
+  await row(album).locator(".video-time").waitFor();
   await row(album).locator(".photo-tile").first().click();
   await checkTouchPlayer(page, viewer);
   await viewer.getByRole("button", { name: "следующее фото" }).click();
@@ -709,7 +728,7 @@ async function checkVideos(browser) {
   await saver.close();
   await checkPlayer(browser);
   console.log(
-    "MP4: пропорции, статичная обложка без загрузки MP4, просмотр, скачивание, смешанный альбом и резервное отображение OK",
+    "MP4: пропорции, таймер, автозапуск, просмотр, скачивание, смешанный альбом и резервное отображение OK",
   );
 }
 

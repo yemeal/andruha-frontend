@@ -9,6 +9,8 @@ import {
   type MediaFrame,
 } from "../messaging/mediaFrame";
 import { photoLayout } from "../messaging/photoLayout";
+import { activeViewer } from "../ui/mediaTransition";
+import VideoPreview from "./VideoPreview.vue";
 import MediaViewer from "./MediaViewer.vue";
 import { type Attachment, type AttachmentReader } from "../messaging/media";
 
@@ -67,7 +69,11 @@ const thumbnail = computed(
 function release() {
   controller?.abort();
   controller = undefined;
-  for (const tile of tiles.value) releaseFrame(tile);
+  for (const tile of tiles.value) {
+    releaseFrame(tile);
+    // Временный сбой загрузки повторяем при возврате к альбому.
+    if (tile.error === "повторить") tile.error = undefined;
+  }
 }
 
 async function load(tile: Tile) {
@@ -78,7 +84,8 @@ async function load(tile: Tile) {
     props.dialogId,
     props.messageId,
     controller.signal,
-    "preview",
+    // Видео в ленте проигрывается беззвучно, поэтому ему нужен оригинал.
+    tile.kind === "видео" ? "original" : "preview",
   );
   if (tile.error) tile.ratio ||= 1;
 }
@@ -194,8 +201,16 @@ onBeforeUnmount(() => {
       :disabled="!tile.url && !tile.error && tile.kind !== 'видео'"
       @click.stop="open(tile)"
     >
+      <VideoPreview
+        v-if="tile.url && tile.kind === 'видео'"
+        :src="tile.url"
+        :single="single"
+        :suspended="!!activeViewer"
+        @dimensions="(width, height) => dimensions(tile, width, height)"
+        @error="failed(tile)"
+      />
       <img
-        v-if="tile.url"
+        v-else-if="tile.url"
         :src="tile.url"
         :alt="tile.item.fileName || 'фото'"
         draggable="false"
@@ -206,21 +221,15 @@ onBeforeUnmount(() => {
         <RotateCw :size="18" aria-hidden="true" />открыть оригинал
       </span>
       <span v-else-if="tile.loading" class="ui-skeleton" aria-hidden="true" />
-      <Image v-else-if="tile.kind !== 'видео'" :size="24" aria-hidden="true" />
-      <Play
-        v-if="tile.kind === 'видео' && !tile.error"
-        class="play"
-        fill="currentColor"
-        :size="26"
-        aria-hidden="true"
-      />
+      <Play v-else-if="tile.kind === 'видео'" :size="26" aria-hidden="true" />
+      <Image v-else :size="24" aria-hidden="true" />
     </button>
 
     <MediaViewer
       v-if="original"
       :kind="current.kind"
       :attachment="original"
-      :poster="current.url"
+      :poster="current.kind === 'фото' ? current.url : undefined"
       @retry="open(current)"
       :thumbnail="thumbnail"
       @closed="close"
@@ -321,14 +330,6 @@ onBeforeUnmount(() => {
 }
 .single .photo-tile img {
   object-fit: contain;
-}
-.play {
-  position: absolute;
-  color: white;
-  padding: 10px;
-  box-sizing: content-box;
-  background: #13162988;
-  border-radius: 50%;
 }
 .photo-error {
   display: grid;
