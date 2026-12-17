@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, useId } from "vue";
 import { File as FileIcon, X } from "@lucide/vue";
 import { MAX_MESSAGE_LENGTH } from "../messaging/http";
+import { submitOnEnter } from "../ui/submitOnEnter";
 import {
   checkAttachmentCount,
   checkSizes,
@@ -345,8 +346,7 @@ async function submit() {
           rows="2"
           :aria-invalid="lengthExceeded"
           :aria-describedby="lengthExceeded ? id + '-length' : undefined"
-          @keydown.ctrl.enter.prevent="submit"
-          @keydown.meta.enter.prevent="submit"
+          @keydown.enter="submitOnEnter"
         />
         <p
           v-if="lengthExceeded"

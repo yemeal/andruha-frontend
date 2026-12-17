@@ -44,6 +44,7 @@ import {
 import { createAppearanceSettings } from "../appearance";
 import { parseUsername } from "../username";
 import { motionMilliseconds } from "../ui/motion";
+import { submitOnEnter } from "../ui/submitOnEnter";
 import { backSwipe, mobileLayout, useMobileBack } from "../ui/mobileNavigation";
 import {
   MAX_MESSAGE_LENGTH,
@@ -95,6 +96,7 @@ const VISIBLE_HISTORY_SIZE = 80;
 const VIRTUAL_HISTORY_MINIMUM = 4_000;
 const VIRTUAL_WINDOW_MINIMUM = 2 * VISIBLE_HISTORY_SIZE;
 const SCROLL_END_CONTROL_DISTANCE = 72;
+const KEYBOARD_TRANSITION_MS = 500;
 const SIDEBAR_WIDTH_KEY = "andruha:chat-sidebar-width";
 const SIDEBAR_MIN_WIDTH = 248;
 const SIDEBAR_MAX_WIDTH = 700;
@@ -484,7 +486,7 @@ const attachmentDraft = ref<{
 }>();
 const attachmentError = ref("");
 const fileDragDepth = ref(0);
-const composerInput = ref<HTMLInputElement | HTMLTextAreaElement>();
+const composerInput = ref<HTMLTextAreaElement>();
 const sendPlane = ref<SVGSVGElement>();
 const composerText = computed({
   get: () => editing.value?.text ?? draft.value,
@@ -971,6 +973,31 @@ function isEditableField(target: EventTarget | null) {
 
 function preventMobileBrowserAction(event: Event) {
   if (touchPointer.matches && !isEditableField(event.target))
+    event.preventDefault();
+}
+
+// В iOS жест у края списка может сдвинуть страницу даже с overflow: hidden.
+let touchStartY: number | undefined;
+function startListTouch(event: TouchEvent) {
+  touchStartY =
+    event.touches.length === 1 ? event.touches[0].clientY : undefined;
+}
+
+function containListTouch(event: TouchEvent) {
+  const list = event.currentTarget as HTMLElement;
+  if (
+    touchStartY === undefined ||
+    event.touches.length !== 1 ||
+    !event.cancelable ||
+    !isMobile.value ||
+    (window.visualViewport?.scale ?? 1) !== 1
+  )
+    return;
+  const dy = event.touches[0].clientY - touchStartY;
+  if (
+    (dy > 0 && list.scrollTop <= 0) ||
+    (dy < 0 && list.scrollTop + list.clientHeight >= list.scrollHeight - 1)
+  )
     event.preventDefault();
 }
 
@@ -2187,6 +2214,32 @@ function updateVisibleViewport() {
   scheduleVisibleRead();
 }
 
+function focusMobileComposer(event: MouseEvent) {
+  if (isMobile.value && event.target === composerInput.value)
+    composerInput.value.focus({ preventScroll: true });
+}
+
+let keyboardFrame: number | undefined;
+function trackKeyboard(event: FocusEvent) {
+  const viewport = window.visualViewport;
+  if (!isMobile.value || !viewport || !isEditableField(event.target)) return;
+  if (keyboardFrame !== undefined) cancelAnimationFrame(keyboardFrame);
+
+  // Safari может прислать resize/scroll только в конце анимации клавиатуры.
+  const until = performance.now() + KEYBOARD_TRANSITION_MS;
+  let height: number;
+  let top: number;
+  const sample = (time: number) => {
+    if (viewport.height !== height || viewport.offsetTop !== top) {
+      height = viewport.height;
+      top = viewport.offsetTop;
+      updateVisibleViewport();
+    }
+    keyboardFrame = time < until ? requestAnimationFrame(sample) : undefined;
+  };
+  keyboardFrame = requestAnimationFrame(sample);
+}
+
 watch(messengerViewport, updateVisibleViewport, { flush: "post" });
 onMounted(() => {
   window.addEventListener("keydown", onEscape);
@@ -2216,6 +2269,7 @@ onUnmounted(() => {
   document.removeEventListener("visibilitychange", scheduleVisibleRead);
   window.visualViewport?.removeEventListener("resize", updateVisibleViewport);
   window.visualViewport?.removeEventListener("scroll", updateVisibleViewport);
+  if (keyboardFrame !== undefined) cancelAnimationFrame(keyboardFrame);
   if (readFrame !== undefined) window.cancelAnimationFrame(readFrame);
   historyResize.disconnect();
   screen.abort();
@@ -2341,6 +2395,8 @@ function retry() {
     }"
     @contextmenu="preventMobileBrowserAction"
     @copy="preventMobileBrowserAction"
+    @focusin="trackKeyboard"
+    @focusout="trackKeyboard"
   >
     <nav class="app-rail chat-glass" aria-label="разделы" :inert="modalActive">
       <RouterLink
@@ -2428,6 +2484,8 @@ function retry() {
         ref="chatList"
         class="chat-list"
         :aria-busy="loadingList"
+        @touchstart.passive="startListTouch"
+        @touchmove="containListTouch"
         @keydown="onChatListKey"
       >
         <LoadingRows
@@ -2675,6 +2733,8 @@ function retry() {
           :data-dialog-id="activeChat.id"
           :aria-busy="!!activeFeed?.busy"
           tabindex="-1"
+          @touchstart.passive="startListTouch"
+          @touchmove="containListTouch"
           @scroll.passive="onHistoryScroll"
         >
           <template v-if="activeFeed">
@@ -3015,6 +3075,7 @@ function retry() {
             autocorrect="off"
             spellcheck="false"
             writingsuggestions="false"
+            @mousedown="focusMobileComposer"
             @submit.prevent="submitMessage"
           >
             <template v-if="editing">
@@ -3055,42 +3116,31 @@ function retry() {
               >
                 {{ editing.problem }}
               </p>
-              <textarea
-                id="message-input"
-                ref="composerInput"
-                v-model="composerText"
-                autocomplete="off"
-                rows="3"
-                :readonly="editing.busy"
-                :aria-invalid="messageTooLong"
-                :aria-describedby="
-                  [
-                    editing.conflict && 'edit-conflict',
-                    messageTooLong && 'composer-length-error',
-                  ]
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                "
-                @keydown.ctrl.enter.prevent="submitMessage"
-                @keydown.meta.enter.prevent="submitMessage"
-              />
             </template>
             <template v-else>
               <AttachmentPicker @select="prepareAttachments" />
               <label class="sr-only" for="message-input">сообщение</label>
-              <input
-                id="message-input"
-                ref="composerInput"
-                v-model="composerText"
-                autocomplete="off"
-                placeholder="написать сообщение…"
-                @blur="messaging.stopTyping"
-                :aria-invalid="messageTooLong"
-                :aria-describedby="
-                  messageTooLong ? 'composer-length-error' : undefined
-                "
-              />
             </template>
+            <textarea
+              id="message-input"
+              ref="composerInput"
+              v-model="composerText"
+              autocomplete="off"
+              :rows="editing ? 3 : 1"
+              :placeholder="editing ? undefined : 'написать сообщение…'"
+              :readonly="editing?.busy"
+              :aria-invalid="messageTooLong"
+              :aria-describedby="
+                [
+                  editing?.conflict && 'edit-conflict',
+                  messageTooLong && 'composer-length-error',
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              "
+              @blur="messaging.stopTyping"
+              @keydown.enter="submitOnEnter"
+            />
             <button
               tabindex="-1"
               type="submit"

@@ -1104,14 +1104,6 @@ textarea {
   padding: var(--chat-island-inset);
   color: var(--ink);
   background-color: var(--chat-wallpaper);
-  background-image:
-    linear-gradient(
-      var(--chat-wallpaper-overlay),
-      var(--chat-wallpaper-overlay)
-    ),
-    var(--chat-wallpaper-pattern);
-  background-position: var(--chat-wallpaper-position);
-  background-size: auto, clamp(510px, 100vw, 620px);
   overflow: hidden;
   position: relative;
   isolation: isolate;
@@ -1122,7 +1114,7 @@ textarea {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background:
+  background-image:
     radial-gradient(
       ellipse at 2% 5%,
       color-mix(in srgb, var(--chat-glow) 70%, transparent),
@@ -1132,7 +1124,18 @@ textarea {
       ellipse at 95% 100%,
       color-mix(in srgb, var(--chat-glow) 86%, transparent),
       transparent 39%
-    );
+    ),
+    linear-gradient(
+      var(--chat-wallpaper-overlay),
+      var(--chat-wallpaper-overlay)
+    ),
+    var(--chat-wallpaper-pattern);
+  background-position:
+    0 0,
+    0 0,
+    0 0,
+    var(--chat-wallpaper-position);
+  background-size: auto, auto, auto, clamp(510px, 100vw, 620px);
 }
 .messenger .tone-iris {
   --group-hue: 249;
@@ -1199,9 +1202,6 @@ textarea {
   overflow: hidden;
   padding: 0 10px 12px;
   position: relative;
-}
-.messenger.has-empty-list {
-  background-image: none;
 }
 .messenger.has-empty-list .chat-sidebar {
   flex: 1;
@@ -2223,19 +2223,28 @@ button.chat-summary:active .chat-avatar {
 .composer.chat-glass {
   box-shadow: var(--chat-glass-lens), var(--chat-glass-shadow);
 }
-.composer input {
+.composer textarea {
   min-width: 0;
   flex: 1;
+  field-sizing: content;
+  min-height: 44px;
+  max-height: min(9em, 24dvh);
+  padding: 11px 2px;
   border: 0;
+  resize: none;
+  overscroll-behavior: contain;
   color: var(--ink);
   background: transparent;
   font-size: var(--touch-input-font-size, 14px);
+  line-height: 22px;
 }
-.composer :is(input, textarea):focus {
+.composer textarea:focus {
   outline: none;
 }
-.composer input::placeholder {
+.composer textarea::placeholder {
   color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .composer:has(> .composer-attachment) {
   padding-inline-start: 8px;
@@ -2442,19 +2451,10 @@ button.chat-summary:active .chat-avatar {
   background: var(--chat-hover);
 }
 .composer-editing textarea {
-  field-sizing: content;
   width: 100%;
   min-height: 3.5em;
-  max-height: min(9em, 24dvh);
   padding: 8px;
-  border: 0;
-  outline: 0;
   border-radius: 8px;
-  resize: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--touch-input-font-size, 14px);
   line-height: 1.5;
 }
 .edit-error {
@@ -3122,6 +3122,14 @@ button.chat-summary:active .chat-avatar {
     inset: var(--chat-viewport-top, 0px) 0 auto;
     height: var(--chat-viewport-height, 100dvh);
     padding: var(--chat-mobile-inset);
+    overflow: clip;
+  }
+  .messenger:not(.has-empty-list)::before {
+    /* Клавиатура меняет высоту чата, но не размер обоев и подсветки. */
+    position: fixed;
+    top: var(--chat-viewport-top, 0px);
+    height: 100lvh;
+    background-size: auto, auto, auto, min(100vw, 510px);
   }
   .messenger .chat-main,
   .messenger .chat-sidebar {
@@ -3157,12 +3165,23 @@ button.chat-summary:active .chat-avatar {
   }
   html:has(.messenger),
   body:has(.messenger) {
-    overscroll-behavior-x: none;
+    overflow: hidden;
+    overscroll-behavior: none;
+    scroll-behavior: auto;
+  }
+  body:has(.messenger) {
+    position: fixed;
+    inset: 0;
+  }
+  .messenger :is(.sidebar-header, .conversation-header, .chat-footer) {
+    touch-action: pinch-zoom;
+  }
+  .messenger :is(.chat-list, .conversation-messages) {
+    overscroll-behavior-y: none;
   }
   .messenger
     :is(
       .conversation-messages,
-      .conversation-header,
       .info-toolbar,
       .info-scroll,
       .chat-list,
@@ -3248,12 +3267,8 @@ button.chat-summary:active .chat-avatar {
     padding-inline: var(--chat-controls-inset);
     padding-block-end: var(--chat-controls-inset);
   }
-  .composer input {
-    min-block-size: 44px;
-  }
   .conversation-messages {
     padding-inline: 7px;
-    overscroll-behavior-y: contain;
   }
   .messenger .sender-avatar .chat-avatar {
     --avatar-size: 30px;
@@ -3279,6 +3294,9 @@ button.chat-summary:active .chat-avatar {
 @media (max-width: 365px) {
   .messenger .chat-main {
     --chat-mobile-bubble-width: 92%;
+  }
+  .composer:not(.composer-editing) {
+    gap: 6px;
   }
   .chat-summary {
     gap: 8px;

@@ -198,21 +198,33 @@ async function openSession(
   await page.goto(`${origin}/login`);
   await page.getByLabel("почта", { exact: true }).fill(email);
   await page.getByLabel("пароль", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "войти", exact: true }).click();
+  // Direct уже содержит участников в списке. Отдельная карточка нужна группе.
+  const [list] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/v1/dialogues/" &&
+        response.ok(),
+    ),
+    page.getByRole("button", { name: "войти", exact: true }).click(),
+  ]);
   await page.waitForURL(`${origin}/app`);
-  const [detail] = await Promise.all([
+  const dialog = (await list.json()).items.find(
+    (item) => item.dialogId === dialogId,
+  );
+  assert.equal(dialog?.kind, "DIRECT");
+  assert.ok(dialog.participantIds.includes(peerId), "unexpected Direct peer");
+  await Promise.all([
     page.waitForResponse((response) => {
       return (
-        new URL(response.url()).pathname === `/api/v1/dialogues/${dialogId}` &&
-        response.ok()
+        new URL(response.url()).pathname ===
+          `/api/v1/dialogues/${dialogId}/messages` && response.ok()
       );
     }),
-    page.locator(`[data-dialog-id="${dialogId}"]`).click(),
+    page.locator(`button[data-dialog-id="${dialogId}"]`).click(),
   ]);
-  assert.ok(
-    (await detail.json()).participantIds.includes(peerId),
-    "unexpected Direct peer",
-  );
+  await page
+    .locator(`.conversation-messages[data-dialog-id="${dialogId}"]`)
+    .waitFor();
   const ready = await waitFor(
     () => received.find((frame) => frame.type === "connection.ready.v1"),
     "browser did not receive WS readiness",
