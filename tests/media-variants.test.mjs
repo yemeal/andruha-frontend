@@ -107,3 +107,40 @@ test("оригинал и копии кэшируются независимо �
   assert.equal(requests, 8);
   cache.close();
 });
+
+test("источник оригинала определяется при том же чтении кэша", async () => {
+  const stored = new Blob(["stored"]);
+  const downloaded = new Blob(["downloaded"]);
+  let lookups = 0;
+  let requests = 0;
+  const cache = createMediaCache({
+    async get(key) {
+      lookups++;
+      return key[2] === "stored" ? stored : undefined;
+    },
+    put() {},
+  });
+  const signal = new AbortController().signal;
+  const sources = [];
+  const read = (object) =>
+    cache.read(
+      ["dialog", "message", object],
+      signal,
+      async () => {
+        requests++;
+        return downloaded;
+      },
+      (source) => sources.push(source),
+    );
+  assert.equal(await read("stored"), stored);
+  assert.equal(await read("stored"), stored);
+  assert.deepEqual(await Promise.all([read("new"), read("new")]), [
+    downloaded,
+    downloaded,
+  ]);
+  assert.equal(await read("new"), downloaded);
+  assert.deepEqual(sources, ["cache", "cache", "network", "network", "cache"]);
+  assert.equal(lookups, 2);
+  assert.equal(requests, 1);
+  cache.close();
+});

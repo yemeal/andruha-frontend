@@ -127,7 +127,7 @@ const links = ["https://example.org/a_(b)", "https://www.example.ru/"].map(
     objectId: null,
   }),
 );
-async function checkTileZoom(page, tile, opening) {
+async function checkTileZoom(page, tile, opening, expectOriginal) {
   const delta = await page.waitForFunction(
     ({ button, opening }) => {
       const zoom = document.getAnimations().find((a) => a.id === "media-zoom");
@@ -141,13 +141,15 @@ async function checkTileZoom(page, tile, opening) {
       return [
         small.left + small.width / 2 - box.left - box.width / 2,
         small.top + small.height / 2 - box.top - box.height / 2,
+        frame.classList.contains("full-photo"),
       ];
     },
     { button: await tile.elementHandle(), opening },
     { timeout: 2000 },
   );
-  const [dx, dy] = await delta.jsonValue();
+  const [dx, dy, originalFrame] = await delta.jsonValue();
   assert.ok(Math.abs(dx) < 1 && Math.abs(dy) < 1, JSON.stringify({ dx, dy }));
+  if (expectOriginal !== undefined) assert.equal(originalFrame, expectOriginal);
   await page.waitForFunction(
     () => !document.getAnimations().some((a) => a.id === "media-zoom"),
   );
@@ -391,6 +393,11 @@ try {
     expectMedia(8, 6, 1);
     await page.keyboard.press("Escape");
     await checkTileZoom(page, warm, false);
+    await viewer.waitFor({ state: "detached" });
+    await warm.click();
+    await checkTileZoom(page, warm, true, true);
+    expectMedia(8, 6, 1);
+    await page.keyboard.press("Escape");
     await viewer.waitFor({ state: "detached" });
     let release;
     const gate = new Promise((resolve) => {

@@ -189,7 +189,7 @@ async function recordClip(page, dimensions) {
 }
 
 // Проверяем границы самого кадра, включая обрезку в мозаике.
-async function checkZoom(page, tile, opening, shot) {
+async function checkZoom(page, tile, opening, shot, expectOriginal) {
   const geometry = await page.waitForFunction(
     ({ tile, opening }) => {
       const animations = document
@@ -200,6 +200,22 @@ async function checkZoom(page, tile, opening, shot) {
       const frame = zoom.effect.target;
       const duration = zoom.effect.getTiming().duration;
       for (const a of animations) a.pause();
+      // Перед удалением окна не должно оставаться второго слоя затемнения.
+      for (const a of animations) a.currentTime = opening ? 0 : duration * 0.99;
+      const dialog = frame.closest("dialog");
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d");
+      const alpha = (color) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return context.getImageData(0, 0, 1, 1).data[3] / 255;
+      };
+      const backdrop = alpha(
+        getComputedStyle(dialog, "::backdrop").backgroundColor,
+      );
+      const scrim = alpha(getComputedStyle(dialog).backgroundColor);
       zoom.currentTime = opening ? 0 : duration;
       const mini = frame.getBoundingClientRect();
       const clip = getComputedStyle(frame).clipPath.split(" round")[0];
@@ -217,15 +233,18 @@ async function checkZoom(page, tile, opening, shot) {
         dw: mini.width * (1 - (2 * left) / full.width) - box.width,
         dh: mini.height * (1 - (2 * top) / full.height) - box.height,
         distortion: mini.width - (mini.height * full.width) / full.height,
+        dimmingPercent: 100 * (1 - (1 - backdrop) * (1 - scrim)),
+        originalFrame: frame.classList.contains("full-photo"),
       };
     },
     { tile: await tile.elementHandle(), opening },
   );
-  const delta = await geometry.jsonValue();
+  const { originalFrame, ...delta } = await geometry.jsonValue();
   assert.ok(
     Object.values(delta).every((v) => Math.abs(v) < 1),
     JSON.stringify(delta),
   );
+  if (expectOriginal !== undefined) assert.equal(originalFrame, expectOriginal);
   if (await tile.locator("video").count()) {
     assert.ok(
       await page
@@ -918,8 +937,18 @@ try {
   );
   await page.keyboard.press("Escape");
   await viewer.waitFor({ state: "hidden" });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.emulateMedia({
+    colorScheme: "dark",
+    reducedMotion: "no-preference",
+  });
+  await page.locator('.messenger[data-theme="dark"]').waitFor();
   const tiles = last.locator(".photo-tile");
+  // Третий кадр был открыт выше: повторное открытие должно анимировать оригинал.
+  await tiles.nth(2).click();
+  await checkZoom(page, tiles.nth(2), true, undefined, true);
+  await page.keyboard.press("Escape");
+  await checkZoom(page, tiles.nth(2), false);
+  await viewer.waitFor({ state: "hidden" });
   await tiles.nth(1).click();
   await checkZoom(page, tiles.nth(1), true, "photo-opening");
   await viewer.getByRole("button", { name: "следующее фото" }).click();
@@ -939,6 +968,31 @@ try {
     ),
     false,
   );
+  // После перезагрузки оригинал читается из IndexedDB, без сетевого запроса.
+  const cachedPhoto = album.attachments[2];
+  let repeatedDownloads = 0;
+  await page.route(
+    (url) =>
+      url.pathname === "/photo/" + cachedPhoto.objectId &&
+      !url.searchParams.has("poster"),
+    (route) => {
+      repeatedDownloads++;
+      return route.fallback();
+    },
+  );
+  await page.reload();
+  await page.getByText("избранное", { exact: true }).first().click();
+  const cachedTile = page.getByRole("button", {
+    name: "открыть фото " + cachedPhoto.fileName,
+    exact: true,
+  });
+  await cachedTile.scrollIntoViewIfNeeded();
+  await cachedTile.locator("img").waitFor();
+  await cachedTile.click();
+  await checkZoom(page, cachedTile, true, undefined, true);
+  assert.equal(repeatedDownloads, 0);
+  await page.keyboard.press("Escape");
+  await page.locator(".photo-viewer[open]").waitFor({ state: "hidden" });
   await page.close();
   await checkVideos(browser);
 } finally {
