@@ -335,7 +335,7 @@ try {
       const viewport = window.visualViewport;
       const full = viewport.height;
       const frame = () => new Promise(requestAnimationFrame);
-      async function sample(height, offsetTop, event) {
+      async function sample(height, offsetTop, event, visibleTop = offsetTop) {
         Object.defineProperties(viewport, {
           height: { configurable: true, value: height },
           offsetTop: { configurable: true, value: offsetTop },
@@ -345,23 +345,36 @@ try {
         await frame();
         const composer = bounds(".composer");
         return [
-          bounds(".conversation-header").top - offsetTop,
-          height + offsetTop - composer.bottom,
+          bounds(".conversation-header").top - visibleTop,
+          height + visibleTop - composer.bottom,
           composer.top - bounds(".history-entry-last .message-bubble").bottom,
         ].map(Math.round);
       }
       const initial = await sample(full, 0);
       field.focus();
+      // Пока доступна вся высота экрана, сдвинуть страницу некуда.
+      const early = await sample(full, 320, "scroll", 0);
+      const partial = await sample(full - 80, 320, "resize", 80);
       const resized = await sample(full - 320, 0, "resize");
       // Safari может сообщить о прокрутке уже после движения клавиатуры.
       const shifted = await sample(full - 320, 250);
       const opened = await sample(full - 320, 320, "scroll");
       field.blur();
+      const stale = await sample(full, 320, "resize", 0);
       const closed = await sample(full, 0);
       delete viewport.height;
       delete viewport.offsetTop;
       viewport.dispatchEvent(new Event("resize"));
-      return { initial, resized, shifted, opened, closed };
+      return {
+        initial,
+        early,
+        partial,
+        resized,
+        shifted,
+        opened,
+        stale,
+        closed,
+      };
     });
     for (const [phase, gaps] of Object.entries(frames))
       assert.deepEqual(gaps, frames.initial, phase);

@@ -2205,8 +2205,14 @@ function updateVisibleViewport() {
   const style = messengerViewport.value?.style;
   const viewport = window.visualViewport;
   if (style && viewport?.scale === 1 && mobileLayout.matches) {
-    style.setProperty("--chat-viewport-height", `${viewport.height}px`);
-    style.setProperty("--chat-viewport-top", `${viewport.offsetTop}px`);
+    const { height, offsetTop } = viewport;
+    if (height <= 0) return;
+    // В Safari offsetTop иногда опережает открытие клавиатуры или отстаёт
+    // при закрытии. Видимая область должна оставаться внутри экрана.
+    const maxTop = document.documentElement.clientHeight - height;
+    const top = Math.max(0, Math.min(offsetTop, maxTop));
+    style.setProperty("--chat-viewport-height", `${height}px`);
+    style.setProperty("--chat-viewport-top", `${top}px`);
   } else {
     style?.removeProperty("--chat-viewport-height");
     style?.removeProperty("--chat-viewport-top");
@@ -2215,8 +2221,27 @@ function updateVisibleViewport() {
 }
 
 function focusMobileComposer(event: MouseEvent) {
-  if (isMobile.value && event.target === composerInput.value)
-    composerInput.value.focus({ preventScroll: true });
+  const field = composerInput.value;
+  if (
+    !isMobile.value ||
+    !field ||
+    event.target !== field ||
+    document.activeElement === field
+  )
+    return;
+
+  // iOS решает, нужно ли сдвинуть страницу, по положению поля в момент
+  // фокуса. Показываем ему поле в верхней части экрана до первой отрисовки.
+  const viewport = window.visualViewport;
+  if (
+    viewport?.scale === 1 &&
+    CSS.supports("-webkit-touch-callout", "none") &&
+    viewport.height >= document.documentElement.clientHeight - 1
+  ) {
+    field.style.translate = `0 ${-field.getBoundingClientRect().top}px`;
+    requestAnimationFrame(() => field.style.removeProperty("translate"));
+  }
+  field.focus({ preventScroll: true });
 }
 
 let keyboardFrame: number | undefined;
