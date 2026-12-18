@@ -8,6 +8,7 @@ const RETRY_DELAY = 1500;
 const SNAPSHOT_WAIT_MS = 5000;
 const MINUTE = 60_000;
 const MAX_LEASE = 75_000;
+const RECENT_DIALOGS = 50;
 
 export type PresenceActivity = {
   online: boolean;
@@ -29,6 +30,7 @@ export function createPresence(
   );
   const clock = ref(Date.now());
   const pending = ref(false);
+  const recent = new Map<string, Map<string, PresenceActivity>>();
   let current: Scope | null = null;
   let key = "";
   let inFlight: string | null = null;
@@ -37,6 +39,43 @@ export function createPresence(
   let requestTimer: number | undefined;
   let waitTimer: number | undefined;
   let clockTimer: number | undefined;
+
+  // Пока подписка активна, статус актуален. После выхода даём ему минуту.
+  // Повторный просмотр без ответа не продлевает срок и не отменяет TTL группы.
+  function remember(scope: Scope) {
+    const saved =
+      recent.get(scope.dialogId) ?? new Map<string, PresenceActivity>();
+    const deadline = performance.now() + MINUTE;
+    for (const user of scope.users) {
+      const activity = activities.value.get(user);
+      if (activity)
+        saved.set(user, {
+          ...activity,
+          expiresAt: Math.min(activity.expiresAt ?? deadline, deadline),
+        });
+      else saved.delete(user);
+    }
+    recent.delete(scope.dialogId);
+    if (saved.size) recent.set(scope.dialogId, saved);
+    if (recent.size > RECENT_DIALOGS)
+      recent.delete(recent.keys().next().value!);
+  }
+
+  function restore(scope: Scope | null) {
+    const visible = new Map<string, PresenceActivity>();
+    if (!scope) return visible;
+    const saved = recent.get(scope.dialogId);
+    if (!saved) return visible;
+    const now = performance.now();
+    for (const user of scope.users) {
+      const activity = saved.get(user);
+      if (activity?.expiresAt !== undefined && activity.expiresAt > now)
+        visible.set(user, activity);
+      saved.delete(user);
+    }
+    if (!saved.size) recent.delete(scope.dialogId);
+    return visible;
+  }
 
   function updateClock() {
     window.clearTimeout(clockTimer);
@@ -79,20 +118,13 @@ export function createPresence(
     window.clearTimeout(requestTimer);
     finishWaiting();
     if (subscribed) publish(newCommandId(), null);
-    const previous = current;
+    if (current) remember(current);
     current = scope;
     key = nextKey;
     inFlight = null;
     subscribed = false;
     retry = false;
-    activities.value =
-      scope?.group && scope.dialogId === previous?.dialogId
-        ? new Map(
-            [...activities.value].filter(([user]) =>
-              scope.users.includes(user),
-            ),
-          )
-        : new Map();
+    activities.value = restore(scope);
     updateClock();
     if (scope) {
       pending.value = true;
@@ -148,7 +180,7 @@ export function createPresence(
           if (activity && item.userId) next.set(item.userId, activity);
         }
       }
-      activities.value = next;
+      if (!payload.retryable || next.size) activities.value = next;
       subscribed = !scope.group && next.size > 0;
       if (payload.retryable && !retry) {
         retry = true;
@@ -168,7 +200,15 @@ export function createPresence(
     }
   }
 
-  return { activities, clock, pending, select, receive };
+  return {
+    activities,
+    clock,
+    pending,
+    select,
+    receive,
+    forget: (dialogId: string) => recent.delete(dialogId),
+    clear: () => recent.clear(),
+  };
 }
 
 export function createListPresence(

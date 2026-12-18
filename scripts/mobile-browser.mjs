@@ -150,6 +150,9 @@ try {
   });
   const errors = [];
   const sent = Promise.withResolvers();
+  const refreshedPresence = Promise.withResolvers();
+  let watches = 0;
+  let pushPresence;
   page.on("pageerror", (error) => {
     errors.push(error.message);
     console.error(error.message);
@@ -215,6 +218,17 @@ try {
         });
       if (frame.type !== "presence.watch.v1" || !frame.payload.dialogId) return;
       await gates.get("presence");
+      watches++;
+      pushPresence = (online) =>
+        send({
+          type: "presence.changed.v1",
+          payload: {
+            dialogId: frame.payload.dialogId,
+            userId: peer,
+            online,
+            lastSeenAt: null,
+          },
+        });
       send({
         type: "presence.snapshot.v1",
         requestId: frame.requestId,
@@ -230,6 +244,7 @@ try {
           ],
         },
       });
+      if (watches === 2) refreshedPresence.resolve();
     });
     send({
       type: "connection.ready.v1",
@@ -335,7 +350,7 @@ try {
       const viewport = window.visualViewport;
       const full = viewport.height;
       const frame = () => new Promise(requestAnimationFrame);
-      async function sample(height, offsetTop, event) {
+      async function sample(height, offsetTop, event, visibleTop = offsetTop) {
         Object.defineProperties(viewport, {
           height: { configurable: true, value: height },
           offsetTop: { configurable: true, value: offsetTop },
@@ -345,23 +360,36 @@ try {
         await frame();
         const composer = bounds(".composer");
         return [
-          bounds(".conversation-header").top - offsetTop,
-          height + offsetTop - composer.bottom,
+          bounds(".conversation-header").top - visibleTop,
+          height + visibleTop - composer.bottom,
           composer.top - bounds(".history-entry-last .message-bubble").bottom,
         ].map(Math.round);
       }
       const initial = await sample(full, 0);
       field.focus();
+      // Пока доступна вся высота экрана, сдвинуть страницу некуда.
+      const early = await sample(full, 320, "scroll", 0);
+      const partial = await sample(full - 80, 320, "resize", 80);
       const resized = await sample(full - 320, 0, "resize");
       // Safari может сообщить о прокрутке уже после движения клавиатуры.
       const shifted = await sample(full - 320, 250);
       const opened = await sample(full - 320, 320, "scroll");
       field.blur();
+      const stale = await sample(full, 320, "resize", 0);
       const closed = await sample(full, 0);
       delete viewport.height;
       delete viewport.offsetTop;
       viewport.dispatchEvent(new Event("resize"));
-      return { initial, resized, shifted, opened, closed };
+      return {
+        initial,
+        early,
+        partial,
+        resized,
+        shifted,
+        opened,
+        stale,
+        closed,
+      };
     });
     for (const [phase, gaps] of Object.entries(frames))
       assert.deepEqual(gaps, frames.initial, phase);
@@ -452,6 +480,40 @@ try {
   await visible(".message-bubble");
   await visible(".summary-copy [data-online]");
   assert.equal(await titleY(), initialY);
+  await tap(".mobile-back");
+  await gone(".chat-summary");
+  const resumePresence = hold("presence");
+  await open(direct);
+  const status = find(".summary-copy .presence-label");
+  assert.equal(await find(".presence-skeleton").count(), 0);
+  assert.equal(await status.innerText(), "в сети");
+  const original = await status.elementHandle();
+  resumePresence();
+  await Promise.race([
+    refreshedPresence.promise,
+    delay(5000, undefined, { ref: false }),
+  ]);
+  assert.equal(watches, 2);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  assert.equal(
+    await find(".summary-copy small").getAttribute("aria-busy"),
+    "false",
+  );
+  assert.ok(await original.evaluate((el) => el.isConnected));
+  assert.equal(await status.evaluate((el) => el.getAnimations().length), 0);
+  pushPresence(false);
+  await visible(".summary-copy .presence-change-enter-active");
+  await gone(".summary-copy .presence-change-enter-active");
+  assert.equal(await status.innerText(), "не в сети");
+  assert.equal(await titleY(), initialY);
+  pushPresence(true);
+  await visible(".summary-copy [data-online]");
+  await settle();
   await shot("06-direct");
   await checkScrollBoundary(".conversation-messages");
   await checkKeyboard();

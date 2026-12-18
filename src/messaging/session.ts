@@ -952,6 +952,7 @@ export function createMessagingSession(sessionExpired: () => void) {
       select(null);
       accessNotice.value = "диалог больше недоступен.";
     }
+    presence.forget(id);
   }
 
   async function readDialogList() {
@@ -1859,6 +1860,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     document.removeEventListener("visibilitychange", refreshOnReturn);
     window.removeEventListener("online", refreshOnReturn);
     select(null);
+    presence.clear();
     cards.clear();
     order.value = [];
     groups.clear();

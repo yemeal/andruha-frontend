@@ -1556,8 +1556,7 @@ textarea {
   margin-block-start: 10px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .messenger
-    :is(.presence-label, .history-list, .chat-item .profile-name, .person-bio) {
+  .messenger :is(.history-list, .chat-item .profile-name, .person-bio) {
     animation: chat-fade-in var(--chat-motion-fast) ease-out;
   }
 }
