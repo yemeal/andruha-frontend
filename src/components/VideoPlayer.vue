@@ -263,26 +263,30 @@ onBeforeUnmount(() => {
     @keydown.stop="keydown"
     @pointermove="$event.pointerType === 'mouse' && reveal()"
   >
-    <video
-      ref="video"
-      :src="src"
-      :aria-label="label"
-      playsinline
-      tabindex="-1"
-      @click="clickFrame"
-      @dblclick.prevent="canExpand && toggleScreen()"
-      @loadedmetadata="metadata"
-      @loadeddata="emit('ready')"
-      @durationchange="syncDuration"
-      @timeupdate="position = video?.currentTime ?? 0"
-      @play="playbackChanged"
-      @pause="playbackChanged"
-      @volumechange="soundChanged"
-      @enterpictureinpicture="pip = true"
-      @leavepictureinpicture="pip = false"
-      @error="emit('error')"
-    />
-    <canvas class="preview-frame" width="0" height="0" aria-hidden="true" />
+    <div class="video-viewport">
+      <div class="video-picture">
+        <video
+          ref="video"
+          :src="src"
+          :aria-label="label"
+          playsinline
+          tabindex="-1"
+          @click="clickFrame"
+          @dblclick.prevent="canExpand && toggleScreen()"
+          @loadedmetadata="metadata"
+          @loadeddata="emit('ready')"
+          @durationchange="syncDuration"
+          @timeupdate="position = video?.currentTime ?? 0"
+          @play="playbackChanged"
+          @pause="playbackChanged"
+          @volumechange="soundChanged"
+          @enterpictureinpicture="pip = true"
+          @leavepictureinpicture="pip = false"
+          @error="emit('error')"
+        />
+        <canvas class="preview-frame" width="0" height="0" aria-hidden="true" />
+      </div>
+    </div>
     <div
       class="video-controls"
       @pointerenter="hoverControls($event, true)"
@@ -451,13 +455,27 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
 }
+.video-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.video-picture {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+  transform: translate3d(var(--media-zoom-x, 0px), var(--media-zoom-y, 0px), 0)
+    scale(var(--media-zoom-scale, 1));
+  touch-action: none;
+}
 .video-player video {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: none;
 }
 .preview-frame {
   position: absolute;
@@ -469,6 +487,7 @@ onBeforeUnmount(() => {
 }
 .video-controls {
   position: absolute;
+  z-index: 1;
   inset: auto 0 0;
   padding: 0 8px 8px;
   background-color: rgb(0 0 0 / 30%);
