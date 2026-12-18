@@ -1,4 +1,5 @@
 import type { BrowserCache, MediaKey } from "./browserCache";
+import type { AttachmentSource } from "./media";
 
 const MEMORY_BYTES = 48 * 1024 ** 2;
 const MEMORY_COUNT = 192;
@@ -7,6 +8,7 @@ type Loader = (signal: AbortSignal) => Promise<Blob>;
 type Download = {
   key: MediaKey;
   controller: AbortController;
+  cached: Promise<Blob | undefined>;
   result: Promise<Blob>;
 };
 
@@ -32,8 +34,13 @@ export function createMediaCache(storage: BrowserCache) {
     if (persist) void storage.put(key, blob);
   }
 
-  async function load(key: MediaKey, signal: AbortSignal, download: Loader) {
-    const stored = await storage.get(key);
+  async function load(
+    key: MediaKey,
+    cached: Promise<Blob | undefined>,
+    signal: AbortSignal,
+    download: Loader,
+  ) {
+    const stored = await cached;
     signal.throwIfAborted();
     const blob = stored ?? (await download(signal));
     signal.throwIfAborted();
@@ -41,12 +48,18 @@ export function createMediaCache(storage: BrowserCache) {
     return blob;
   }
 
-  async function read(key: MediaKey, signal: AbortSignal, loader: Loader) {
+  async function read(
+    key: MediaKey,
+    signal: AbortSignal,
+    loader: Loader,
+    onSource?: (source: AttachmentSource) => void,
+  ) {
     signal.throwIfAborted();
     if (closed) throw new DOMException("Session closed", "AbortError");
     const id = JSON.stringify(key);
     const hit = memory.get(id);
     if (hit) {
+      onSource?.("cache");
       remember(key, hit.blob, false);
       return hit.blob;
     }
@@ -54,13 +67,28 @@ export function createMediaCache(storage: BrowserCache) {
     let download = downloads.get(id);
     if (!download) {
       const controller = new AbortController();
+      const cached = storage.get(key);
       // Прокрутка отменяет ожидание превью, а загрузка живёт до завершения
       // или явного сброса файла при удалении, потере доступа и выходе.
-      const result = load(key, controller.signal, loader).finally(() => {
-        if (downloads.get(id)?.controller === controller) downloads.delete(id);
-      });
-      download = { key, controller, result };
+      const result = load(key, cached, controller.signal, loader).finally(
+        () => {
+          if (downloads.get(id)?.controller === controller)
+            downloads.delete(id);
+        },
+      );
+      download = { key, controller, cached, result };
       downloads.set(id, download);
+    }
+    if (onSource) {
+      const { cached, controller } = download;
+      // Присоединившиеся читатели узнают источник той же загрузки.
+      void cached.then(
+        (blob) => {
+          if (!signal.aborted && !controller.signal.aborted)
+            onSource(blob ? "cache" : "network");
+        },
+        () => {},
+      );
     }
     let cancel: () => void;
     const cancelled = new Promise<never>((_, reject) => {

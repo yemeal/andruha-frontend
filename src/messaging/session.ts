@@ -35,6 +35,7 @@ import {
   fetchMedia,
   MediaUploadError,
   type Attachment,
+  type AttachmentSource,
   type MediaVariant,
 } from "./media";
 import { createMediaDownloads } from "./mediaDownloads";
@@ -1416,7 +1417,9 @@ export function createMessagingSession(sessionExpired: () => void) {
       objectId: string,
       signal: AbortSignal,
       variant?: MediaVariant,
-    ) => attachmentBlob(id, messageId, objectId, signal, variant, item);
+      onSource?: (source: AttachmentSource) => void,
+    ) =>
+      attachmentBlob(id, messageId, objectId, signal, variant, onSource, item);
   }
 
   function canReadAttachment(
@@ -1451,6 +1454,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     objectId: string,
     signal: AbortSignal,
     variant: MediaVariant = "original",
+    onSource?: (source: AttachmentSource) => void,
     shared?: SharedItem,
   ) {
     try {
@@ -1470,6 +1474,7 @@ export function createMessagingSession(sessionExpired: () => void) {
             variant,
           );
         },
+        onSource,
       );
     } catch (cause) {
       if (!signal.aborted) authFailure(cause);
@@ -1960,7 +1965,15 @@ export function createMessagingSession(sessionExpired: () => void) {
       const { objectId, messageId } = item;
       if (!objectId || !canReadAttachment(id, messageId, objectId, item))
         return;
-      return attachmentBlob(id, messageId, objectId, signal, "thumbnail", item);
+      return attachmentBlob(
+        id,
+        messageId,
+        objectId,
+        signal,
+        "thumbnail",
+        undefined,
+        item,
+      );
     },
     linkPreview,
     onSharedChange(listener: (message: MessageSnapshot) => void) {

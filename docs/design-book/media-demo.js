@@ -39,7 +39,8 @@ async function show(tile) {
   async function load(first) {
     await loadFrame(
       frame.value,
-      async () => {
+      async (_dialog, _message, _object, _signal, _variant, onSource) => {
+        onSource?.("network");
         await new Promise((resolve) => {
           timer = setTimeout(resolve, first ? Number(delay) || 1400 : 800);
           signal.addEventListener("abort", resolve, { once: true });

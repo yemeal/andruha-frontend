@@ -73,6 +73,7 @@ export function attachmentGroups(
 export { albumRows } from "./photoLayout";
 
 export type MediaVariant = "original" | "thumbnail" | "preview";
+export type AttachmentSource = "cache" | "network";
 
 export type AttachmentReader = (
   dialogId: string,
@@ -80,6 +81,7 @@ export type AttachmentReader = (
   objectId: string,
   signal: AbortSignal,
   variant?: MediaVariant,
+  onSource?: (source: AttachmentSource) => void,
 ) => Promise<Blob>;
 
 export type DownloadTicket = { url: string; expiresAt: string };
