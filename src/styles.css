@@ -2116,7 +2116,8 @@ button.chat-summary:active .chat-avatar {
 .confirmation-dialog::backdrop {
   background: #17182462;
 }
-.messenger[data-theme="dark"] dialog::backdrop {
+/* У медиапросмотрщика затемнение анимируется на самом окне. */
+.messenger[data-theme="dark"] dialog:where(:not(.photo-viewer))::backdrop {
   background: #0a0b1491;
 }
 .messenger :is(.confirmation-dialog, .saved-search-dialog)[open] {

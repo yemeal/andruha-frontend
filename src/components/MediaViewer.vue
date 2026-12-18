@@ -35,18 +35,26 @@ const emit = defineEmits<{
 
 const src = computed(() => props.attachment?.url ?? props.src);
 const decoded = ref<string>();
+const preferOriginal = computed(
+  () =>
+    props.kind === "фото" &&
+    (props.attachment?.source === "checking" ||
+      props.attachment?.source === "cache"),
+);
 const showPoster = computed(
   () =>
     !!props.poster &&
     props.kind === "фото" &&
     !!src.value &&
+    !preferOriginal.value &&
     decoded.value !== src.value,
 );
 watch(
-  [src, () => props.poster, () => props.kind],
+  [src, () => props.poster, () => props.kind, preferOriginal],
   async ([url, poster], _, cleanup) => {
     decoded.value = undefined;
-    if (!url || !poster || props.kind !== "фото") return;
+    if (!url || !poster || props.kind !== "фото" || preferOriginal.value)
+      return;
     const image = new Image();
     let active = true;
     cleanup(() => {
@@ -79,6 +87,7 @@ const visibleFrame = computed<{
   poster?: string;
   error?: string;
   showPoster: boolean;
+  allowPoster: boolean;
   placeholder: boolean;
 }>((previous) => {
   // Загрузка оригинала не должна заменять кадр, который сейчас сворачивается.
@@ -88,6 +97,7 @@ const visibleFrame = computed<{
     poster: props.poster,
     error: props.attachment?.error,
     showPoster: showPoster.value,
+    allowPoster: !preferOriginal.value,
     placeholder: openingPlaceholder.value,
   };
 });
@@ -145,6 +155,35 @@ async function frameReady() {
   transition(true);
 }
 
+function preparePlaceholder() {
+  const dialog = viewer.value;
+  if (
+    !preparing.value ||
+    closing.value ||
+    src.value ||
+    preferOriginal.value ||
+    !dialog?.open
+  )
+    return;
+  if (props.poster) {
+    openingPlaceholder.value = true;
+    return;
+  }
+  // Сохраняем заглушку до конца перехода, даже если оригинал уже пришёл.
+  startFrame = requestAnimationFrame(() => {
+    if (!preparing.value || closing.value || src.value || !dialog.open) return;
+    openingPlaceholder.value = true;
+    void frameReady();
+  });
+}
+
+watch(
+  () => props.attachment?.source,
+  (source) => {
+    if (source === "network") preparePlaceholder();
+  },
+);
+
 function dismiss() {
   if (closing.value) return;
   saving.value = false;
@@ -159,9 +198,20 @@ function move(step: -1 | 1) {
   if (!closing.value) emit("move", step);
 }
 
-function photoReady(event: Event) {
-  if (props.poster) fitPhoto(event.target as HTMLImageElement);
-  emit("frame", event.target as HTMLImageElement);
+async function photoReady(event: Event) {
+  const image = event.target as HTMLImageElement;
+  if (props.poster) fitPhoto(image);
+  emit("frame", image);
+  if (preferOriginal.value && preparing.value) {
+    // Кэшированный оригинал раскрываем после декодирования самого кадра.
+    try {
+      await image.decode();
+    } catch {
+      if (image.isConnected && !closing.value) emit("error");
+      return;
+    }
+  }
+  if (!image.isConnected || closing.value) return;
   void frameReady();
 }
 
@@ -234,20 +284,7 @@ onMounted(() => {
       openingPlaceholder.value = false;
     }, 300);
   dialog.showModal();
-  if (preparing.value && !src.value) {
-    if (props.poster) {
-      openingPlaceholder.value = true;
-      return;
-    }
-    // Если оригинал в пути, раскрываем миниатюру или заглушку из той же плитки.
-    // Сохраняем её до конца перехода, даже если ответ пришёл во время анимации.
-    startFrame = requestAnimationFrame(() => {
-      if (!preparing.value || closing.value || src.value || !dialog.open)
-        return;
-      openingPlaceholder.value = true;
-      void frameReady();
-    });
-  }
+  preparePlaceholder();
 });
 
 onBeforeUnmount(() => {
@@ -356,7 +393,7 @@ onBeforeUnmount(() => {
         </button>
       </template>
       <img
-        v-else-if="visibleFrame.poster"
+        v-else-if="visibleFrame.poster && visibleFrame.allowPoster"
         :key="visibleFrame.poster"
         :src="visibleFrame.poster"
         :alt="label"
