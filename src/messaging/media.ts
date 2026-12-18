@@ -44,7 +44,20 @@ export type Attachment = {
   mediaType: string;
   sizeBytes: number;
   sha256Base64: string;
+  microPreview?: string;
 };
+
+export function microPreviewUrl(attachment?: Partial<Attachment>) {
+  const preview = attachment?.microPreview;
+  if (
+    !preview ||
+    attachment.asFile ||
+    preview.length > 684 ||
+    !/^UklGR[A-Za-z0-9+/]+={0,2}$/.test(preview)
+  )
+    return undefined;
+  return `data:image/webp;base64,${preview}`;
+}
 type AttachmentGroup =
   | { objectId: string; photos: Attachment[] }
   | { objectId: string; attachment?: Attachment; photos?: never };
