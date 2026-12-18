@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Проверка масштаба медиа</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      :root {
+        --chat-motion-dialog: 240ms;
+        --chat-motion-page: 320ms;
+        --chat-motion-ease: cubic-bezier(0.25, 0.54, 0.36, 1);
+        --chat-motion-spring: cubic-bezier(0.25, 0.54, 0.36, 1.11);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h } from "vue";
+      import "/src/styles.css";
+      import MediaViewer from "/src/components/MediaViewer.vue";
+
+      const mode = new URLSearchParams(location.search).get("mode") ?? "photo";
+      window.__events = { closed: 0, moves: [], frames: 0, errors: 0 };
+      window.__wheel = [];
+      window.__lastTouchMove = null;
+      window.addEventListener("wheel", (event) => {
+        window.__wheel.push({
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          defaultPrevented: event.defaultPrevented,
+          deltaY: event.deltaY,
+        });
+      });
+      window.addEventListener("touchmove", (event) => {
+        window.__lastTouchMove = {
+          defaultPrevented: event.defaultPrevented,
+          touches: event.touches.length,
+        };
+      });
+
+      const listeners = {
+        onClosed: () => window.__events.closed++,
+        onMove: (step) => window.__events.moves.push(step),
+        onFrame: () => window.__events.frames++,
+        onError: () => window.__events.errors++,
+      };
+
+      function mount(props, slots) {
+        createApp({
+          render: () => h(MediaViewer, { ...props, ...listeners }, slots),
+        }).mount("#app");
+      }
+
+      async function recordClip() {
+        const canvas = document.createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 360;
+        const context = canvas.getContext("2d");
+        const stream = canvas.captureStream(12);
+        const audio = new AudioContext();
+        const output = audio.createMediaStreamDestination();
+        stream.addTrack(output.stream.getAudioTracks()[0]);
+        const mimeType = MediaRecorder.isTypeSupported("video/mp4")
+          ? "video/mp4"
+          : "video/webm";
+        const recorder = new MediaRecorder(stream, { mimeType });
+        const data = new Promise((resolve, reject) => {
+          recorder.ondataavailable = (event) => resolve(event.data);
+          recorder.onerror = reject;
+        });
+        recorder.start();
+        for (let frame = 0; frame < 27; frame++) {
+          context.fillStyle = frame % 2 ? "#253768" : "#9975cf";
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.beginPath();
+          context.arc(80 + frame * 18, 180, 60, 0, Math.PI * 2);
+          context.fillStyle = "#ffca94";
+          context.fill();
+          await new Promise((resolve) => setTimeout(resolve, 85));
+        }
+        recorder.stop();
+        stream.getTracks().forEach((track) => track.stop());
+        await audio.close();
+        return new Blob([await data], { type: mimeType });
+      }
+
+      if (mode === "embed") {
+        mount(
+          { kind: "фото", label: "Встроенное видео" },
+          {
+            embed: () =>
+              h("iframe", {
+                src: "about:blank",
+                title: "Встроенное видео",
+                style: "width:70%;height:70%;border:0;justify-self:center",
+              }),
+          },
+        );
+      } else if (mode === "skeleton") {
+        mount({ kind: "фото" });
+      } else if (mode === "error") {
+        mount({
+          kind: "фото",
+          attachment: {
+            kind: "фото",
+            error: "повторить",
+            item: {
+              objectId: "error",
+              mediaType: "image/png",
+              fileName: "error.png",
+              sizeBytes: 10,
+            },
+          },
+        });
+      } else if (mode === "poster") {
+        mount({
+          kind: "фото",
+          src: "/missing-original.png",
+          poster: "/art/fox-detective.webp",
+          label: "Постер",
+        });
+      } else if (mode === "video") {
+        const clip = await recordClip();
+        mount({
+          kind: "видео",
+          src: URL.createObjectURL(clip),
+          label: "Видео",
+        });
+      } else {
+        mount({
+          kind: "фото",
+          src: "/fox-detective.png",
+          label: "Фото",
+        });
+      }
+    </script>
+  </body>
+</html>
