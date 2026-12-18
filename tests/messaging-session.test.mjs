@@ -308,6 +308,62 @@ test("presence follows the open Direct and drops frames from a previous view", a
   assert.equal(session.presenceActivities.value.size, 0);
 });
 
+test("при повторном входе статус виден до ответа, TTL не продлевается от просмотра", async (t) => {
+  const { session, sockets } = startSession(t);
+  const socket = sockets[0];
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  socket.ready({ presenceAvailable: true });
+  await selectDirect(session);
+  const watches = () =>
+    socket.sent.filter(
+      (frame) => frame.type === "presence.watch.v1" && frame.payload.dialogId,
+    );
+  const reply = (requestId, items) =>
+    socket.frame({
+      type: "presence.snapshot.v1",
+      requestId,
+      payload: { dialogId: "direct", items },
+    });
+  t.mock.timers.tick(500);
+  const first = watches()[0].requestId;
+  reply(first, [{ userId: "boris", online: true }]);
+  const reopen = () => {
+    session.select(null);
+    session.select("direct");
+  };
+  const status = () => session.presenceActivities.value.get("boris");
+  reopen();
+  assert.equal(status()?.online, true);
+  assert.equal(session.presencePending.value, true);
+  t.mock.timers.tick(500);
+  assert.equal(watches().length, 2);
+  reply(first, []);
+  assert.equal(status()?.online, true);
+  reply(watches()[1].requestId, [{ userId: "boris", online: true }]);
+  const lastSeenAt = Date.parse(timestamp);
+  socket.frame({
+    type: "presence.changed.v1",
+    payload: { dialogId: "direct", userId: "boris", online: false, lastSeenAt },
+  });
+  reopen();
+  assert.equal(status()?.lastSeenAt, lastSeenAt);
+  now += 45_000;
+  reopen();
+  assert.equal(status()?.online, false);
+  now += 16_000;
+  reopen();
+  assert.equal(status(), undefined);
+  t.mock.timers.tick(500);
+  assert.equal(watches().length, 3);
+  reply(watches()[2].requestId, [{ userId: "boris", online: true }]);
+  reopen();
+  t.mock.timers.tick(500);
+  reply(watches()[3].requestId, []);
+  reopen();
+  assert.equal(status(), undefined);
+});
+
 test("ожидание статуса ограничено и не отменяет поздний ответ", async (t) => {
   const { session, sockets } = startSession(t);
   const socket = sockets[0];

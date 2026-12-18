@@ -2714,9 +2714,14 @@ function retry() {
               ><small
                 v-if="activeChat.kind === 'DIRECT' || activeChat.subtitle"
                 role="status"
-                :aria-busy="activeChat.kind === 'DIRECT' && presencePending"
+                :aria-busy="
+                  activeChat.kind === 'DIRECT' &&
+                  !directPresence &&
+                  presencePending
+                "
                 ><PresenceLabel
                   v-if="activeChat.kind === 'DIRECT'"
+                  :key="activeChat.personId"
                   :activity="directPresence"
                   :pending="presencePending"
                   :now="presenceClock"

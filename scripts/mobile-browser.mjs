@@ -150,6 +150,9 @@ try {
   });
   const errors = [];
   const sent = Promise.withResolvers();
+  const refreshedPresence = Promise.withResolvers();
+  let watches = 0;
+  let pushPresence;
   page.on("pageerror", (error) => {
     errors.push(error.message);
     console.error(error.message);
@@ -215,6 +218,17 @@ try {
         });
       if (frame.type !== "presence.watch.v1" || !frame.payload.dialogId) return;
       await gates.get("presence");
+      watches++;
+      pushPresence = (online) =>
+        send({
+          type: "presence.changed.v1",
+          payload: {
+            dialogId: frame.payload.dialogId,
+            userId: peer,
+            online,
+            lastSeenAt: null,
+          },
+        });
       send({
         type: "presence.snapshot.v1",
         requestId: frame.requestId,
@@ -230,6 +244,7 @@ try {
           ],
         },
       });
+      if (watches === 2) refreshedPresence.resolve();
     });
     send({
       type: "connection.ready.v1",
@@ -465,6 +480,40 @@ try {
   await visible(".message-bubble");
   await visible(".summary-copy [data-online]");
   assert.equal(await titleY(), initialY);
+  await tap(".mobile-back");
+  await gone(".chat-summary");
+  const resumePresence = hold("presence");
+  await open(direct);
+  const status = find(".summary-copy .presence-label");
+  assert.equal(await find(".presence-skeleton").count(), 0);
+  assert.equal(await status.innerText(), "в сети");
+  const original = await status.elementHandle();
+  resumePresence();
+  await Promise.race([
+    refreshedPresence.promise,
+    delay(5000, undefined, { ref: false }),
+  ]);
+  assert.equal(watches, 2);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  assert.equal(
+    await find(".summary-copy small").getAttribute("aria-busy"),
+    "false",
+  );
+  assert.ok(await original.evaluate((el) => el.isConnected));
+  assert.equal(await status.evaluate((el) => el.getAnimations().length), 0);
+  pushPresence(false);
+  await visible(".summary-copy .presence-change-enter-active");
+  await gone(".summary-copy .presence-change-enter-active");
+  assert.equal(await status.innerText(), "не в сети");
+  assert.equal(await titleY(), initialY);
+  pushPresence(true);
+  await visible(".summary-copy [data-online]");
+  await settle();
   await shot("06-direct");
   await checkScrollBoundary(".conversation-messages");
   await checkKeyboard();
