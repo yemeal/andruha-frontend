@@ -9,6 +9,37 @@ const server = await preview({
   preview: { host: "127.0.0.1", port: 0 },
 });
 const origin = server.resolvedUrls.local[0];
+
+async function checkCloseFade(dialog) {
+  const result = await dialog.evaluate((viewer) => {
+    const frame = viewer.querySelector(".photo-stage > *");
+    viewer.querySelector('[aria-label="закрыть фото"]').click();
+    const animations = viewer
+      .getAnimations({ subtree: true })
+      .filter((a) => a.id.startsWith("media-"));
+    const samples = [0, 0.5, 0.95].map((progress) => {
+      for (const animation of animations) {
+        animation.pause();
+        animation.currentTime =
+          animation.effect.getTiming().duration * progress;
+      }
+      return (
+        Number(getComputedStyle(viewer).opacity) *
+        Number(getComputedStyle(frame).opacity)
+      );
+    });
+    for (const animation of animations) animation.play();
+    return { open: viewer.open, count: animations.length, samples };
+  });
+  assert.ok(result.open && result.count, JSON.stringify(result));
+  const [start, middle, end] = result.samples;
+  assert.ok(
+    start > 0.95 && middle < start && end < 0.05,
+    JSON.stringify(result),
+  );
+  await dialog.waitFor({ state: "detached" });
+}
+
 let browser;
 try {
   browser = await chromium.launch();
@@ -79,14 +110,51 @@ try {
           JSON.stringify({ bounds, after }),
         );
       if (size === 320) await save("media-full");
-      await page.keyboard.press("Escape");
-      await dialog.waitFor({ state: "detached" });
+      await checkCloseFade(dialog);
     }
     await page.locator("[name=media-delay][value=error]").check();
+    await example.locator("[data-size]").first().click();
+    await dialog.getByRole("button", { name: "повторить" }).waitFor();
+    await checkCloseFade(dialog);
     await example.locator("[data-size]").first().click();
     await dialog.getByRole("button", { name: "повторить" }).click();
     await dialog.locator(".full-photo").waitFor();
     await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page.locator('[name=media-delay][value="2000"]').check();
+    await page.evaluate(() => {
+      window.originalDecoded = false;
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = async function () {
+        await decode.call(this);
+        if (this.src.startsWith("blob:")) {
+          window.originalDecoded = true;
+          HTMLImageElement.prototype.decode = decode;
+        }
+      };
+    });
+    await example.locator("[data-size]").first().click();
+    const poster = await dialog.locator(".pending-poster").elementHandle();
+    await page.waitForFunction(() =>
+      document.getAnimations().some((a) => a.id === "media-zoom"),
+    );
+    await page.waitForFunction(
+      () => !document.getAnimations().some((a) => a.id === "media-zoom"),
+    );
+    await dialog.evaluate((viewer) => {
+      viewer.querySelector('[aria-label="закрыть фото"]').click();
+      for (const animation of viewer.getAnimations({ subtree: true })) {
+        if (!animation.id.startsWith("media-")) continue;
+        animation.pause();
+        animation.currentTime = animation.effect.getTiming().duration / 2;
+      }
+    });
+    await page.waitForFunction(() => window.originalDecoded);
+    assert.ok(await poster.evaluate((image) => image.isConnected));
+    await dialog.evaluate((viewer) => {
+      for (const animation of viewer.getAnimations({ subtree: true }))
+        if (animation.id.startsWith("media-")) animation.play();
+    });
     await dialog.waitFor({ state: "detached" });
     await page.locator('[name=media-delay][value="6000"]').check();
     await example.locator("[data-size]").last().click();
@@ -97,7 +165,7 @@ try {
     console.log(
       "PASS",
       width,
-      "320 → original, 960 → original, геометрия, ошибка, повтор и быстрое закрытие",
+      "320 → original, 960 → original, геометрия, ошибка, повтор, затухание и закрытие во время загрузки",
     );
     await page.close();
   }
