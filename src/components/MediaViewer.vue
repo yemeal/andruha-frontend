@@ -64,6 +64,7 @@ const showPoster = computed(
 watch(
   [src, () => props.poster, () => props.kind, preferOriginal],
   async ([url, poster], _, cleanup) => {
+    if (url && decoded.value === url) return;
     decoded.value = undefined;
     if (!url || !poster || props.kind !== "фото" || preferOriginal.value)
       return;
@@ -89,6 +90,7 @@ const label = computed(
 const viewer = ref<HTMLDialogElement>();
 const stage = ref<HTMLElement>();
 const openingPlaceholder = ref(false);
+const animatedPoster = ref<{ url?: string }>();
 let startFrame: number | undefined;
 let motion: ReturnType<typeof animateMedia>;
 let waitForFrame: number | undefined;
@@ -111,7 +113,7 @@ const visibleFrame = computed<{
   if (closing.value && previous) return previous;
   return {
     src: src.value,
-    poster: props.poster,
+    poster: animatedPoster.value ? animatedPoster.value.url : props.poster,
     error: props.attachment?.error,
     showPoster: showPoster.value,
     allowPoster: !preferOriginal.value,
@@ -145,6 +147,7 @@ function resetMotion() {
   window.clearTimeout(waitForFrame);
   if (startFrame !== undefined) cancelAnimationFrame(startFrame);
   openingPlaceholder.value = false;
+  animatedPoster.value = undefined;
   motion?.cancel();
   motion = undefined;
   preparing.value = false;
@@ -155,9 +158,12 @@ function transition(opening: boolean, morph = true) {
   const dialog = viewer.value;
   const tile = morph ? props.thumbnail : undefined;
   if (!dialog?.open) return;
+  if (opening && openingPlaceholder.value)
+    animatedPoster.value = { url: visibleFrame.value.poster };
   function finish() {
     motion = undefined;
     openingPlaceholder.value = false;
+    animatedPoster.value = undefined;
     if (closing.value) dialog?.close();
   }
   motion = animateMedia(dialog, tile, opening, finish);

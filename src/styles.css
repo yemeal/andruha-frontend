@@ -1579,6 +1579,17 @@ textarea {
   align-items: center;
   gap: 8px;
 }
+.chat-item-media {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+.chat-item-media img {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: cover;
+}
 .chat-item-count {
   flex: none;
   margin-inline-start: auto;
