@@ -74,6 +74,23 @@ let waitForFrame: number | undefined;
 const preparing = ref(false);
 const closing = ref(false);
 const saving = ref(false);
+const visibleFrame = computed<{
+  src?: string;
+  poster?: string;
+  error?: string;
+  showPoster: boolean;
+  placeholder: boolean;
+}>((previous) => {
+  // Загрузка оригинала не должна заменять кадр, который сейчас сворачивается.
+  if (closing.value && previous) return previous;
+  return {
+    src: src.value,
+    poster: props.poster,
+    error: props.attachment?.error,
+    showPoster: showPoster.value,
+    placeholder: openingPlaceholder.value,
+  };
+});
 
 function download() {
   const frame = props.attachment;
@@ -116,7 +133,7 @@ function transition(opening: boolean) {
     openingPlaceholder.value = false;
     if (closing.value) dialog?.close();
   }
-  if (tile) motion = animateMedia(dialog, tile, opening, finish);
+  motion = animateMedia(dialog, tile, opening, finish);
   if (!motion) finish();
 }
 
@@ -298,23 +315,33 @@ onBeforeUnmount(() => {
     >
       <slot v-if="$slots.embed" name="embed" />
       <VideoPlayer
-        v-else-if="!openingPlaceholder && src && kind === 'видео'"
-        :key="src"
-        :src="src"
+        v-else-if="
+          !visibleFrame.placeholder && visibleFrame.src && kind === 'видео'
+        "
+        :key="visibleFrame.src"
+        :src="visibleFrame.src"
         :label="label"
         @ready="frameReady"
         @error="emit('error')"
       />
       <img
-        v-else-if="!openingPlaceholder && !showPoster && src"
-        :key="src"
-        :class="{ 'full-photo': !!poster }"
-        :src="src"
+        v-else-if="
+          !visibleFrame.placeholder &&
+          !visibleFrame.showPoster &&
+          visibleFrame.src
+        "
+        :key="visibleFrame.src"
+        :class="{ 'full-photo': !!visibleFrame.poster }"
+        :src="visibleFrame.src"
         :alt="label"
         @load="photoReady"
         @error="emit('error')"
       />
-      <template v-else-if="!openingPlaceholder && attachment?.error">
+      <template
+        v-else-if="
+          !visibleFrame.placeholder && visibleFrame.error && attachment
+        "
+      >
         <button
           type="button"
           tabindex="-1"
@@ -325,13 +352,13 @@ onBeforeUnmount(() => {
               : emit('retry')
           "
         >
-          {{ attachment.error }}
+          {{ visibleFrame.error }}
         </button>
       </template>
       <img
-        v-else-if="poster"
-        :key="poster"
-        :src="poster"
+        v-else-if="visibleFrame.poster"
+        :key="visibleFrame.poster"
+        :src="visibleFrame.poster"
         :alt="label"
         class="pending-poster"
         @load="posterReady"

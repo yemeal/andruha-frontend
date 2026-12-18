@@ -59,7 +59,8 @@ function thumbnailFrame(tile: HTMLElement, target: DOMRect) {
   return {
     transform: `translate(${x}px, ${y}px) scale(${scale})`,
     clipPath: `inset(${insetY}px ${insetX}px round ${radii})`,
-    opacity: 1,
+    // В конце сворачивания миниатюра под окном уже должна быть видна.
+    opacity: 0,
   };
 }
 
@@ -97,7 +98,7 @@ function capturePreview(tile: HTMLElement, frame: HTMLElement) {
 
 export function animateMedia(
   dialog: HTMLDialogElement,
-  tile: HTMLElement,
+  tile: HTMLElement | undefined,
   opening: boolean,
   finish: () => void,
 ) {
@@ -105,15 +106,17 @@ export function animateMedia(
   const frame = dialog.querySelector<HTMLElement>(
     ".photo-stage > img, .video-player, .photo-stage > .ui-skeleton",
   );
-  if (!frame) return;
   const style = getComputedStyle(dialog);
   const duration = motionMilliseconds(
     style,
     opening ? "--chat-motion-page" : "--chat-motion-dialog",
   );
-  const small = thumbnailFrame(tile, frame.getBoundingClientRect());
-  if (!small || !duration) return;
-  const preview = capturePreview(tile, frame);
+  if (!duration) return;
+  const small =
+    tile && frame && thumbnailFrame(tile, frame.getBoundingClientRect());
+  if (!small && opening) return;
+  const preview =
+    small && tile && frame ? capturePreview(tile, frame) : undefined;
   const easing = style
     .getPropertyValue(opening ? "--chat-motion-spring" : "--chat-motion-ease")
     .trim();
@@ -128,41 +131,46 @@ export function animateMedia(
     animations.push(animation);
     return animation;
   }
-  const motion = run(
-    frame,
-    [
-      small,
-      {
-        transform: "translate(0px, 0px) scale(1)",
-        clipPath: "inset(0px 0px round 0px)",
-        opacity: 1,
-      },
-    ],
-    "media-zoom",
-  );
+  const motion =
+    small && frame
+      ? run(
+          frame,
+          [
+            small,
+            {
+              transform: "translate(0px, 0px) scale(1)",
+              clipPath: "inset(0px 0px round 0px)",
+              opacity: 1,
+            },
+          ],
+          "media-zoom",
+        )
+      : run(dialog, [{ opacity: 0 }, { opacity: style.opacity }], "media-fade");
   if (preview)
     run(
       preview,
       [{ opacity: 1 }, { opacity: 0 }, { opacity: 0 }],
       "media-preview",
     );
-  run(
-    dialog,
-    [
-      { backgroundColor: "transparent" },
-      { backgroundColor: style.backgroundColor },
-    ],
-    "media-backdrop",
-  );
-  for (const control of dialog.querySelectorAll(
-    "header, footer, .video-controls",
-  )) {
-    const opacity = getComputedStyle(control).opacity;
+  if (small) {
     run(
-      control,
-      [{ opacity: 0 }, { opacity: 0 }, { opacity }],
-      "media-controls",
+      dialog,
+      [
+        { backgroundColor: "transparent" },
+        { backgroundColor: style.backgroundColor },
+      ],
+      "media-backdrop",
     );
+    for (const control of dialog.querySelectorAll(
+      "header, footer, .video-controls",
+    )) {
+      const opacity = getComputedStyle(control).opacity;
+      run(
+        control,
+        [{ opacity: 0 }, { opacity: 0 }, { opacity }],
+        "media-controls",
+      );
+    }
   }
   function cancel() {
     motion.onfinish = null;
@@ -170,8 +178,8 @@ export function animateMedia(
     if (preview) preview.width = preview.height = 0;
   }
   motion.onfinish = () => {
-    cancel();
     finish();
+    cancel();
   };
   return {
     cancel,
