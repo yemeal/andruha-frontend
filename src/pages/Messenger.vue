@@ -62,6 +62,7 @@ import {
 import {
   attachmentGroups,
   attachmentSummary,
+  microPreviewUrl,
   pastedFiles,
   prepareUploads,
   type MediaUpload,
@@ -122,6 +123,7 @@ type Chat = {
   personId?: string;
   person?: PublicProfile;
   preview: string;
+  previewImages: { id: string; url: string }[];
   newCount: number;
   time?: string;
   subtitle?: string;
@@ -253,6 +255,12 @@ const chats = computed<Chat[]>(() =>
     const attached = last?.attachmentIds.map(
       (id) => last.attachments?.find(({ objectId }) => objectId === id) ?? {},
     );
+    const previewImages = [];
+    for (const attachment of last?.attachments ?? []) {
+      const url = microPreviewUrl(attachment);
+      if (url) previewImages.push({ id: attachment.objectId, url });
+      if (previewImages.length === 2) break;
+    }
     return {
       id: dialog.dialogId,
       name: dialogName(dialog),
@@ -266,6 +274,7 @@ const chats = computed<Chat[]>(() =>
         (dialog.kind === "GROUP"
           ? memberCount(dialog.participantIds.length)
           : ""),
+      previewImages,
       newCount: messaging.newMessageCount(dialog.dialogId),
       time: dialog.lastMessage
         ? timeFormat.format(new Date(dialog.lastMessage.sentAt))
@@ -2628,7 +2637,24 @@ function retry() {
                     >...</span
                   ></span
                 >
-                <span v-else class="chat-item-preview">{{ chat.preview }}</span>
+                <template v-else>
+                  <span
+                    v-if="chat.previewImages.length"
+                    class="chat-item-media"
+                    aria-hidden="true"
+                  >
+                    <img
+                      v-for="item in chat.previewImages"
+                      :key="item.id"
+                      :src="item.url"
+                      alt=""
+                      decoding="async"
+                      loading="lazy"
+                      draggable="false"
+                    />
+                  </span>
+                  <span class="chat-item-preview">{{ chat.preview }}</span>
+                </template>
                 <span
                   v-if="chat.newCount"
                   class="chat-item-count"

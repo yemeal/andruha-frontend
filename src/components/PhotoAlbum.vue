@@ -12,7 +12,11 @@ import { photoLayout } from "../messaging/photoLayout";
 import { activeViewer } from "../ui/mediaTransition";
 import VideoPreview from "./VideoPreview.vue";
 import MediaViewer from "./MediaViewer.vue";
-import { type Attachment, type AttachmentReader } from "../messaging/media";
+import {
+  microPreviewUrl,
+  type Attachment,
+  type AttachmentReader,
+} from "../messaging/media";
 
 const props = defineProps<{
   dialogId: string;
@@ -24,6 +28,8 @@ type Tile = MediaFrame & {
   index: number;
   ratio: number;
   naturalWidth?: number;
+  microPreview?: string;
+  previewReady?: boolean;
 };
 
 const surface = ref<HTMLElement>();
@@ -33,7 +39,12 @@ const saveData = (
   navigator as Navigator & { connection?: { saveData?: boolean } }
 ).connection?.saveData;
 const tiles = ref<Tile[]>(
-  props.photos.map((item, index) => ({ ...mediaFrame(item), index, ratio: 0 })),
+  props.photos.map((item, index) => ({
+    ...mediaFrame(item),
+    index,
+    ratio: 0,
+    microPreview: microPreviewUrl(item),
+  })),
 );
 const hasVideo = tiles.value.some((tile) => tile.kind === "видео");
 const single = computed(() => tiles.value.length === 1);
@@ -58,6 +69,14 @@ const layout = computed(() => {
 });
 const selected = ref(0);
 const current = computed(() => tiles.value[selected.value]);
+const viewerPoster = computed(() => {
+  const tile = current.value;
+  return (
+    (tile.kind === "фото" && (tile.previewReady || !tile.microPreview)
+      ? tile.url
+      : undefined) || tile.microPreview
+  );
+});
 let observer: IntersectionObserver | undefined;
 let controller: AbortController | undefined;
 let visible = false;
@@ -71,6 +90,7 @@ function release() {
   controller = undefined;
   for (const tile of tiles.value) {
     releaseFrame(tile);
+    tile.previewReady = false;
     // Временный сбой загрузки повторяем при возврате к альбому.
     if (tile.error === "повторить") tile.error = undefined;
   }
@@ -117,11 +137,24 @@ function dimensions(tile: Tile, width: number, height: number) {
 
 function photoLoaded(event: Event, tile: Tile) {
   const img = event.target as HTMLImageElement;
+  if (img.getAttribute("src") !== tile.url) return;
   dimensions(tile, img.naturalWidth, img.naturalHeight);
+  tile.previewReady = true;
+}
+
+function videoReady(tile: Tile, video: HTMLVideoElement) {
+  if (video.getAttribute("src") === tile.url) tile.previewReady = true;
+}
+
+function microPreviewLoaded(event: Event, tile: Tile) {
+  const image = event.target as HTMLImageElement;
+  if (!tile.ratio && image.naturalHeight)
+    tile.ratio = image.naturalWidth / image.naturalHeight;
 }
 
 function failed(tile: Tile) {
   failedFrame(tile);
+  tile.previewReady = false;
   tile.ratio ||= 1;
 }
 
@@ -198,7 +231,9 @@ onBeforeUnmount(() => {
         'открыть ' + tile.kind + ' ' + (tile.item.fileName || tile.index + 1)
       "
       :aria-busy="tile.loading"
-      :disabled="!tile.url && !tile.error && tile.kind !== 'видео'"
+      :disabled="
+        !tile.url && !tile.error && !tile.microPreview && tile.kind !== 'видео'
+      "
       @click.stop="open(tile)"
     >
       <VideoPreview
@@ -207,6 +242,7 @@ onBeforeUnmount(() => {
         :single="single"
         :suspended="!!activeViewer"
         @dimensions="(width, height) => dimensions(tile, width, height)"
+        @frame="videoReady(tile, $event)"
         @error="failed(tile)"
       />
       <img
@@ -223,13 +259,28 @@ onBeforeUnmount(() => {
       <span v-else-if="tile.loading" class="ui-skeleton" aria-hidden="true" />
       <Play v-else-if="tile.kind === 'видео'" :size="26" aria-hidden="true" />
       <Image v-else :size="24" aria-hidden="true" />
+      <img
+        v-if="tile.microPreview && !tile.previewReady"
+        class="micro-preview"
+        :src="tile.microPreview"
+        alt=""
+        decoding="async"
+        draggable="false"
+        @load="microPreviewLoaded($event, tile)"
+      />
+      <Play
+        v-if="tile.kind === 'видео' && !tile.url && tile.microPreview"
+        class="micro-preview-play"
+        :size="26"
+        aria-hidden="true"
+      />
     </button>
 
     <MediaViewer
       v-if="original"
       :kind="current.kind"
       :attachment="original"
-      :poster="current.kind === 'фото' ? current.url : undefined"
+      :poster="viewerPoster"
       @retry="open(current)"
       :thumbnail="thumbnail"
       @closed="close"
@@ -330,6 +381,14 @@ onBeforeUnmount(() => {
 }
 .single .photo-tile img {
   object-fit: contain;
+}
+.photo-tile img.micro-preview {
+  filter: blur(2px);
+}
+.micro-preview-play {
+  position: relative;
+  color: #fff;
+  filter: drop-shadow(0 1px 3px #0008);
 }
 .photo-error {
   display: grid;

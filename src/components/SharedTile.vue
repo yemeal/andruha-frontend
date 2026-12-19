@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Image, Play } from "@lucide/vue";
 import type { SharedItem } from "../messaging/http";
 import type { createMessagingSession } from "../messaging/session";
+import { microPreviewUrl } from "../messaging/media";
 import MediaViewer from "./MediaViewer.vue";
 import {
   failedFrame,
@@ -21,6 +22,13 @@ const button = ref<HTMLButtonElement>();
 const current = ref<MediaFrame>();
 let reader: AbortController | undefined;
 const image = ref("");
+const imageReady = ref(false);
+const microPreview = computed(() =>
+  microPreviewUrl(props.item.attachment ?? undefined),
+);
+const viewerPoster = computed(() =>
+  imageReady.value ? image.value : microPreview.value || image.value,
+);
 const video = computed(() =>
   props.item.attachment?.mediaType.startsWith("video/"),
 );
@@ -64,6 +72,11 @@ function open() {
   reader = new AbortController();
   load();
 }
+function failedThumbnail() {
+  if (image.value) URL.revokeObjectURL(image.value);
+  image.value = "";
+  imageReady.value = false;
+}
 function load() {
   if (!current.value || !reader) return;
   void loadFrame(
@@ -95,18 +108,34 @@ function close() {
     :title="item.attachment?.fileName"
     @click="open"
   >
-    <img v-if="image" :src="image" alt="" decoding="async" draggable="false" />
+    <img
+      v-if="image"
+      :src="image"
+      alt=""
+      decoding="async"
+      draggable="false"
+      @load="imageReady = true"
+      @error="failedThumbnail"
+    />
+    <img
+      v-if="microPreview && !imageReady"
+      :src="microPreview"
+      class="micro-preview"
+      alt=""
+      decoding="async"
+      draggable="false"
+    />
     <span v-if="video" class="play"
       ><Play :size="15" fill="currentColor" aria-hidden="true"
     /></span>
-    <Image v-else-if="!image" :size="22" aria-hidden="true" />
+    <Image v-else-if="!image && !microPreview" :size="22" aria-hidden="true" />
   </button>
   <MediaViewer
     v-if="current"
     :kind="current.kind"
     :attachment="current"
     :thumbnail="button"
-    :poster="image"
+    :poster="viewerPoster"
     @error="failedFrame(current)"
     @retry="load"
     @closed="close"
@@ -137,6 +166,10 @@ function close() {
 }
 .photo-tile:hover img {
   filter: brightness(0.91);
+}
+.photo-tile img.micro-preview {
+  filter: blur(2px);
+  transform: scale(1.05);
 }
 .play {
   position: absolute;
