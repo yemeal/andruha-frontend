@@ -2,6 +2,7 @@
 import { ref, useId, watch } from "vue";
 import { File, Image, Paperclip } from "@lucide/vue";
 import { FILE_ACCEPT, PHOTO_VIDEO_ACCEPT } from "../messaging/media";
+import ActionMenu, { type ActionMenuItem } from "./ActionMenu.vue";
 
 const MENU_GAP = 12;
 const CLOSE_DELAY = 180;
@@ -11,11 +12,26 @@ const emit = defineEmits<{
 }>();
 const id = useId();
 const trigger = ref<HTMLButtonElement>();
-const menu = ref<HTMLElement>();
+const menu = ref<InstanceType<typeof ActionMenu>>();
 const input = ref<HTMLInputElement>();
 const open = ref(false);
 let openedByMouse = false;
 let closeTimer: number | undefined;
+
+const actions: ActionMenuItem[] = [
+  {
+    id: "photo-video",
+    label: "фото или видео",
+    icon: Image,
+    select: () => choose(PHOTO_VIDEO_ACCEPT),
+  },
+  {
+    id: "file",
+    label: "файл",
+    icon: File,
+    select: () => choose(FILE_ACCEPT),
+  },
+];
 
 function cancelClose() {
   window.clearTimeout(closeTimer);
@@ -24,12 +40,12 @@ function cancelClose() {
 function leaveMenu(event: PointerEvent) {
   if (!openedByMouse || event.pointerType !== "mouse") return;
   cancelClose();
-  closeTimer = window.setTimeout(() => menu.value?.hidePopover(), CLOSE_DELAY);
+  closeTimer = window.setTimeout(() => menu.value?.hide(), CLOSE_DELAY);
 }
 
 function positionMenu() {
   const button = trigger.value;
-  const popup = menu.value;
+  const popup = menu.value?.element;
   if (!button?.form || !popup) return;
   const composer = button.form.getBoundingClientRect();
   const bottom = composer.top - MENU_GAP;
@@ -71,18 +87,18 @@ function toggleMenu(event: MouseEvent) {
   const mouse = event instanceof PointerEvent && event.pointerType === "mouse";
   if (event.type === "pointerenter" && (!mouse || event.buttons)) return;
   cancelClose();
-  if (popup.matches(":popover-open")) {
-    if (!mouse) popup.hidePopover();
+  if (popup.isOpen()) {
+    if (!mouse) popup.hide();
     return;
   }
   openedByMouse = mouse;
-  popup.showPopover();
+  popup.show();
   positionMenu();
-  if (!mouse) popup.querySelector("button")?.focus({ preventScroll: true });
+  if (!mouse) popup.focusFirst();
 }
 
 function choose(accept: string) {
-  menu.value?.hidePopover();
+  menu.value?.hide();
   const picker = input.value;
   if (!picker) return;
   picker.accept = accept;
@@ -96,17 +112,8 @@ function selected(event: Event) {
   if (files.length) emit("select", files, picker.accept === FILE_ACCEPT);
 }
 
-function onMenuKey(event: KeyboardEvent) {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    menu.value?.hidePopover();
-    trigger.value?.focus({ preventScroll: true });
-  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    event.preventDefault();
-    const buttons = Array.from(menu.value?.querySelectorAll("button") ?? []);
-    buttons.find((button) => button !== document.activeElement)?.focus();
-  }
+function restoreTriggerFocus() {
+  trigger.value?.focus({ preventScroll: true });
 }
 </script>
 
@@ -136,37 +143,16 @@ function onMenuKey(event: KeyboardEvent) {
     multiple
     @change="selected"
   />
-  <div
+  <ActionMenu
     :id="id"
     ref="menu"
-    class="message-actions chat-glass attachment-menu"
+    class="attachment-menu"
     popover="auto"
-    role="menu"
-    aria-label="прикрепить файлы"
-    @toggle="open = menu?.matches(':popover-open') ?? false"
+    label="прикрепить файлы"
+    :items="actions"
+    @toggle="open = menu?.isOpen() ?? false"
     @pointerenter="cancelClose"
     @pointerleave="leaveMenu"
-    @keydown="onMenuKey"
-  >
-    <button
-      type="button"
-      tabindex="-1"
-      role="menuitem"
-      data-ui-button="secondary"
-      @click="choose(PHOTO_VIDEO_ACCEPT)"
-    >
-      <Image :size="18" aria-hidden="true" />
-      фото или видео
-    </button>
-    <button
-      type="button"
-      tabindex="-1"
-      role="menuitem"
-      data-ui-button="secondary"
-      @click="choose(FILE_ACCEPT)"
-    >
-      <File :size="18" aria-hidden="true" />
-      файл
-    </button>
-  </div>
+    @dismiss="restoreTriggerFocus"
+  />
 </template>

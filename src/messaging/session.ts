@@ -1,4 +1,4 @@
-import { computed, reactive, ref, toRaw } from "vue";
+import { computed, reactive, ref, shallowRef, toRaw } from "vue";
 import { ApiError, type PublicProfile } from "../api";
 import {
   accessLost,
@@ -155,6 +155,8 @@ export function createMessagingSession(sessionExpired: () => void) {
   const profiles = reactive(new Map<string, PublicProfile>());
   const drafts = reactive(new Map<string, string>());
   const newByDialog = reactive(new Map<string, Map<string, number>>());
+  const incomingMessages = shallowRef<ReadonlyMap<string, string>>(new Map());
+  let caughtUp = false;
   const visibleThrough = new Map<string, number>();
   const groupOperations = reactive(new Map<string, GroupOperation>());
   const listLoading = ref(false);
@@ -206,16 +208,20 @@ export function createMessagingSession(sessionExpired: () => void) {
     order.value
       .map((id) => {
         const dialog = cards.get(id)!;
+        const pinned = dialog.kind === "SAVED";
         const activity = Math.max(
-          dialog.kind === "SAVED" ? 0 : Date.parse(dialog.createdAt),
+          pinned ? 0 : Date.parse(dialog.createdAt),
           dialog.lastMessage ? Date.parse(dialog.lastMessage.sentAt) : 0,
           dialog.group?.lastMemberAddedAt
             ? Date.parse(dialog.group.lastMemberAddedAt)
             : 0,
         );
-        return { dialog, activity };
+        return { dialog, activity, pinned };
       })
-      .sort((a, b) => b.activity - a.activity)
+      .sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) || b.activity - a.activity,
+      )
       .map(({ dialog }) => dialog),
   );
   const activeFeed = computed(() =>
@@ -268,6 +274,7 @@ export function createMessagingSession(sessionExpired: () => void) {
       scheduleReceipts();
     },
     disconnected() {
+      caughtUp = false;
       connecting.value = true;
       window.clearTimeout(retryTimer);
       retryTimer = undefined;
@@ -1596,7 +1603,11 @@ export function createMessagingSession(sessionExpired: () => void) {
     }
   }
 
-  function applyEvents(items: SyncEntry[], countIncoming: boolean) {
+  function applyEvents(
+    items: SyncEntry[],
+    countIncoming: boolean,
+    incoming: Map<string, string>,
+  ) {
     const authors: string[] = [];
     for (const event of items) {
       const seen = events.has(event.eventId);
@@ -1653,9 +1664,10 @@ export function createMessagingSession(sessionExpired: () => void) {
             ) {
               if (!newByDialog.has(event.dialogId))
                 newByDialog.set(event.dialogId, new Map());
-              newByDialog
-                .get(event.dialogId)!
-                .set(event.message.messageId, event.message.position);
+              const unread = newByDialog.get(event.dialogId)!;
+              if (!unread.has(event.message.messageId))
+                incoming.set(event.dialogId, event.message.messageId);
+              unread.set(event.message.messageId, event.message.position);
             }
             if (!cards.has(event.dialogId)) {
               if (!needsList) accessRevision++;
@@ -1677,7 +1689,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     void loadProfiles(authors);
   }
 
-  async function drainSync() {
+  async function drainSync(incoming: Map<string, string>) {
     const countIncoming = cursor !== null && recovery !== "replay";
     let more: boolean;
     do {
@@ -1685,7 +1697,7 @@ export function createMessagingSession(sessionExpired: () => void) {
       if (!live()) return;
       if (page.hasMore && page.cursor === cursor)
         throw new Error("sync cursor did not advance");
-      applyEvents(page.items, countIncoming);
+      applyEvents(page.items, countIncoming, incoming);
       cursor = page.cursor;
       more = page.hasMore;
     } while (more);
@@ -1739,6 +1751,7 @@ export function createMessagingSession(sessionExpired: () => void) {
       if (restoring) await restoring;
       let restarted = false;
       while (live()) {
+        const incoming = new Map<string, string>();
         if (recovery === "snapshot") {
           await refreshList();
           if (!live()) return false;
@@ -1750,10 +1763,11 @@ export function createMessagingSession(sessionExpired: () => void) {
           recovery = null;
         }
         try {
-          await drainSync();
+          await drainSync(incoming);
         } catch (cause) {
           if (!cursor || restarted || !staleCursor(cause)) throw cause;
           restarted = true;
+          caughtUp = false;
           cursor = null;
           recovery = "replay";
           restored.clear();
@@ -1786,6 +1800,11 @@ export function createMessagingSession(sessionExpired: () => void) {
         }
         if (activeFeed.value?.refreshStatuses && !activeFeed.value.busy)
           await readHistory(null);
+        // При входе и восстановлении соединения обновляем счётчики без звука.
+        if (live() && !connecting.value) {
+          if (caughtUp && incoming.size) incomingMessages.value = incoming;
+          caughtUp = true;
+        }
         break;
       }
       syncProblem.value = null;
@@ -1881,6 +1900,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     profiles.clear();
     drafts.clear();
     newByDialog.clear();
+    incomingMessages.value = new Map();
     visibleThrough.clear();
     groupOperations.clear();
     events.clear();
@@ -1944,6 +1964,10 @@ export function createMessagingSession(sessionExpired: () => void) {
       }
     },
     newMessageCount: (id: string) => newByDialog.get(id)?.size ?? 0,
+    incomingMessages,
+    isNewMessage: (id: string, messageId: string) =>
+      newByDialog.get(id)?.has(messageId) ?? false,
+    claimNotifications: (ids: string[]) => storage.claimNotifications(ids),
     markRead(message: Message) {
       clearNewThrough(message.dialogId, message.position);
       queueReceipt(message, "READ");

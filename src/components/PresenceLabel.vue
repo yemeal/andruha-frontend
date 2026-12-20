@@ -13,6 +13,11 @@ const label = computed(() => presenceText(props.activity, props.now));
 
 <template>
   <span class="presence-slot">
+    <span
+      v-if="pending && !label"
+      class="ui-skeleton presence-skeleton"
+      aria-hidden="true"
+    />
     <Transition name="presence-change">
       <span
         v-if="label"
@@ -22,11 +27,6 @@ const label = computed(() => presenceText(props.activity, props.now));
         :title="presenceTitle(activity)"
         >{{ label }}</span
       >
-      <span
-        v-else-if="pending"
-        class="ui-skeleton presence-skeleton"
-        aria-hidden="true"
-      />
     </Transition>
   </span>
 </template>
