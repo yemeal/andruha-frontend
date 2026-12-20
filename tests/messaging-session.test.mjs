@@ -205,7 +205,7 @@ async function selectDirect(session) {
   return session.activeFeed.value;
 }
 
-test("new conversations and invitations rank by their latest activity", async (t) => {
+test("saved stays pinned while new conversations and invitations rank by their latest activity", async (t) => {
   const existing = {
     ...direct,
     lastPosition: 1,
@@ -249,7 +249,7 @@ test("new conversations and invitations rank by their latest activity", async (t
   await session.refreshList();
   assert.deepEqual(
     session.dialogList.value.map((dialog) => dialog.dialogId),
-    ["group", "new-direct", "direct", "saved"],
+    ["saved", "group", "new-direct", "direct"],
   );
 });
 
@@ -1380,7 +1380,9 @@ test("the chat badge counts new incoming messages once and clears them on read o
   );
   sockets[0].ready();
   await until(
-    () => session.dialogList.value[0]?.lastMessage?.position === 1,
+    () =>
+      session.dialogList.value.find((dialog) => dialog.dialogId === "direct")
+        ?.lastMessage?.position === 1,
     "initial history was not applied",
   );
   assert.equal(session.newMessageCount("direct"), 0);

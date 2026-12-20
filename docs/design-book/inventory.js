@@ -54,10 +54,6 @@ const inventory = [
   ["pages/Messenger.vue",2496,"textarea","композер","многострочная правка сообщения","editing","textarea|v-model=composerText",true],
   ["pages/Messenger.vue",2512,"input","композер","новое сообщение","composer","input|v-model=composerText",true],
   ["pages/Messenger.vue",2520,"button","иконка","отправить сообщение или сохранить правку","composer","button|:aria-label=editing ? 'сохранить правку' : 'отправить сообщение'|type=submit"],
-  ["pages/Messenger.vue",2598,"button","меню","редактировать сообщение","actions","button|@click=startEdit(menuMessage)|role=menuitem|type=button"],
-  ["pages/Messenger.vue",2608,"button","меню","скопировать сообщение","actions","button|@click=copyMessage(menuMessage)|role=menuitem|type=button"],
-  ["pages/Messenger.vue",2617,"button","меню","открыть список читателей","actions","button|@click=showReaders(menuMessage)|role=menuitem|type=button"],
-  ["pages/Messenger.vue",2626,"button","меню","удалить сообщение","actions","button|@click=askDelete(menuMessage)|class=delete-action|role=menuitem|type=button"],
   ["pages/Messenger.vue",2641,"dialog","окно","список читателей","readers","dialog|class=modal-card confirmation-dialog readers-dialog chat-glass"],
   ["pages/Messenger.vue",2672,"button","кнопка","ещё читатели или повтор запроса","readers","button|@click=loadReaders|class=chat-action|type=button",true],
   ["pages/Messenger.vue",2681,"button","кнопка","закрыть список читателей","readers","button|@click=closeReaders()|class=chat-action|type=button",true],
@@ -112,10 +108,9 @@ const inventory = [
   ["components/SavedSearchDialog.vue",159,"button","кнопка","повторить поиск сообщения","saved-search","button|@click=startWorker|class=chat-action|type=button",true],
   ["components/SavedSearchDialog.vue",183,"button","строка","перейти к найденному сообщению","saved-search","button|@click=emit('select', hit.messageId)|type=button"],
   ["components/SegmentedControl.vue",57,"input","переключатель","вариант темы или типа чата","switch","input|:name=name|type=radio"],
-  ["components/AttachmentPicker.vue",60,"button","иконка","открыть меню вложений наведением или касанием","composer","button|@click=toggleMenu|aria-label=прикрепить файлы|class=composer-attachment|type=button",true],
-  ["components/AttachmentPicker.vue",74,"input","файл","нативный выбор вложений","composer","input|type=file"],
-  ["components/AttachmentPicker.vue",92,"button","кнопка","выбрать фото или видео","composer","button|@click=choose(PHOTO_VIDEO_ACCEPT)|role=menuitem|type=button",true],
-  ["components/AttachmentPicker.vue",102,"button","кнопка","выбрать файл","composer","button|@click=choose(FILE_ACCEPT)|role=menuitem|type=button",true],
+  ["components/AttachmentPicker.vue",126,"button","иконка","открыть меню вложений наведением или касанием","composer","button|@click=toggleMenu|aria-label=прикрепить файлы|class=composer-attachment|type=button",true],
+  ["components/AttachmentPicker.vue",140,"input","файл","нативный выбор вложений","composer","input|type=file"],
+  ["components/ActionMenu.vue",166,"button","меню","пункт всплывающего меню действий","actions","button|:class={ 'delete-action': item.danger }|@click=item.select()|class=action-menu-item|role=menuitem|type=button"],
   ["components/UploadConfirmation.vue",228,"dialog","окно","подтвердить загрузку вложений или фото группы","composer","dialog|class=modal-card confirmation-dialog chat-glass upload-confirmation"],
   ["components/UploadConfirmation.vue",281,"button","иконка","убрать файл из окна подтверждения","composer","button|:aria-label='убрать ' + entry.upload.file.name|@click=remove(entry.index)|class=upload-remove|type=button",true],
   ["components/UploadConfirmation.vue",310,"textarea","поле","подпись к вложениям","composer","textarea|v-model=caption",true],
@@ -147,7 +142,8 @@ const componentUses = [
   ["SharedTile",[["components/SharedContent.vue",292]]],
   ["MessageText",[["pages/Messenger.vue",2845]]],
   ["SharedContent",[["components/ChatInfoPanel.vue",452],["components/ChatInfoPanel.vue",632]]],
-  ["AttachmentPicker",[["pages/Messenger.vue",2871]]],
+  ["AttachmentPicker",[["pages/Messenger.vue",3209]]],
+  ["ActionMenu",[["components/AttachmentPicker.vue",146],["pages/Messenger.vue",3317]]],
   ["ChatAvatar",[["pages/Messenger.vue",2040],["pages/Messenger.vue",2172],["pages/Messenger.vue",2269],["pages/Messenger.vue",2408],["pages/Messenger.vue",2782],["pages/Messenger.vue",2948],["components/ChatInfoPanel.vue",370],["components/ChatInfoPanel.vue",428],["components/ChatInfoPanel.vue",476],["components/NewChatDialog.vue",273],["components/NewChatDialog.vue",317],["components/NewChatDialog.vue",385],["components/ProfileLookup.vue",59],["components/TypingBubble.vue",17]]],
   ["ChatInfoPanel",[["pages/Messenger.vue",2733]]],
   ["ConversationHistoryList",[["pages/Messenger.vue",2523]]],
@@ -197,7 +193,6 @@ const pictograms = [
 ];
 const handledSurfaces = [
   ["components/MediaViewer.vue",903,"div|@click=backdropClick|class=photo-stage"],
-  ["components/VideoPlayer.vue",268,"video|:aria-label=label|@click=clickFrame"],
-  ["pages/Messenger.vue",2584,"div|@click=onMessageMenuClick|aria-label=действия с сообщением|class=message-actions chat-glass|role=menu"]
+  ["components/VideoPlayer.vue",268,"video|:aria-label=label|@click=clickFrame"]
 ];
 globalThis.andruhaDesignBook = {inventory, componentUses, pictograms, handledSurfaces};

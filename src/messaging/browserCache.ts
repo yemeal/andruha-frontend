@@ -1,6 +1,9 @@
 import type { Message, MessageSnapshot, ReceiptWatermark } from "./http";
 
 const HISTORY = "history";
+// Числовые ключи отделены от строковых идентификаторов диалогов.
+const RECENT_NOTIFICATIONS = 1;
+const NOTIFICATION_LIMIT = 256;
 const MEDIA = "media";
 const USAGE = "usage";
 const MEDIA_BYTES = 2 * 1024 ** 3;
@@ -195,13 +198,28 @@ export function createBrowserCache(ownerId: string, onDeleted: () => void) {
         const previous: Checkpoint | undefined = await read(store.get(0));
         // Если писала другая вкладка, её снимки нельзя смешивать с нашим курсором.
         const replace = !expected || previous?.writer !== expected;
-        if (replace) store.clear();
+        if (replace) store.delete(IDBKeyRange.lowerBound(""));
         else for (const id of changed) store.delete(id);
         for (const history of histories) {
           if (replace || changed.has(history.id))
             store.put(history, history.id);
         }
         store.put({ cursor, writer }, 0);
+      });
+    },
+    claimNotifications(ids: string[]) {
+      // Транзакция сериализует выбор между вкладками даже при одновременном sync.
+      return transaction([HISTORY], "readwrite", async (tx) => {
+        const store = tx.objectStore(HISTORY);
+        const recent: string[] =
+          (await read(store.get(RECENT_NOTIFICATIONS))) ?? [];
+        const fresh = ids.filter((id) => !recent.includes(id));
+        if (fresh.length)
+          store.put(
+            [...recent, ...fresh].slice(-NOTIFICATION_LIMIT),
+            RECENT_NOTIFICATIONS,
+          );
+        return fresh;
       });
     },
     get(key: MediaKey) {
