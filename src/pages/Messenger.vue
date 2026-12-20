@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   computed,
+  defineComponent,
+  h,
   nextTick,
   onMounted,
   onUnmounted,
@@ -8,19 +10,32 @@ import {
   ref,
   watch,
 } from "vue";
-import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
 import {
+  onBeforeRouteLeave,
+  RouterLink,
+  useRoute,
+  useRouter,
+} from "vue-router";
+import {
+  Archive,
   ArrowDown,
   ArrowLeft,
+  BellOff,
   Check,
   CheckCheck,
   Clock,
   Copy,
+  Eye,
   FileUp,
+  FolderPlus,
   LoaderCircle,
+  MessageCircleCheck,
   Pencil,
-  SquarePen,
+  Pin,
+  PinOff,
   Search,
+  SquareArrowOutUpRight,
+  SquarePen,
   Trash2,
   Users,
   UsersRound,
@@ -69,6 +84,7 @@ import {
 } from "../messaging/media";
 import type { UploadChoice } from "../messaging/uploads";
 import AttachmentPicker from "../components/AttachmentPicker.vue";
+import ActionMenu, { type ActionMenuItem } from "../components/ActionMenu.vue";
 import ChatInfoPanel from "../components/ChatInfoPanel.vue";
 import MessageText from "../components/MessageText.vue";
 import ChatAvatar from "../components/ChatAvatar.vue";
@@ -91,8 +107,10 @@ import {
   type HistoryMessage,
 } from "../messaging/presentation";
 
-const MESSAGE_HOLD_MS = 450;
-const MESSAGE_HOLD_MOVE_PX = 10;
+const HOLD_MS = 450;
+const HOLD_MOVE_PX = 10;
+const CHAT_NOTICE_MS = 2400;
+const PLACEHOLDER_NOTICE = "пока в разработке...";
 const VISIBLE_HISTORY_SIZE = 80;
 const VIRTUAL_HISTORY_MINIMUM = 4_000;
 const VIRTUAL_WINDOW_MINIMUM = 2 * VISIBLE_HISTORY_SIZE;
@@ -113,8 +131,46 @@ const RECEIPT_LABELS: Record<ReceiptStatus, string> = {
   delivered: "доставлено",
   read: "прочитано",
 };
+const UnreadMenuIcon = defineComponent({
+  props: { size: { type: Number, default: 24 } },
+  setup(props) {
+    return () =>
+      h(
+        "svg",
+        {
+          xmlns: "http://www.w3.org/2000/svg",
+          width: props.size,
+          height: props.size,
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": 2,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "aria-hidden": "true",
+        },
+        [
+          h("path", {
+            d: "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
+          }),
+          h("circle", {
+            cx: 12,
+            cy: 12,
+            r: 2.4,
+            fill: "currentColor",
+            stroke: "none",
+          }),
+        ],
+      );
+  },
+});
 
 const router = useRouter();
+const route = useRoute();
+const linkedChatId = computed(() => {
+  const value = route.query.chat;
+  return typeof value === "string" && value ? value : null;
+});
 type Chat = {
   id: string;
   name: string;
@@ -515,13 +571,21 @@ const hasComposerContent = computed(
     !!composerText.value.trim() ||
     !!editing.value?.message.attachmentIds.length,
 );
-const messageMenu = ref<HTMLElement>();
+const messageMenu = ref<InstanceType<typeof ActionMenu>>();
 const menuMessage = ref<ConfirmedMessage>();
 const copyError = ref(false);
 let messageMenuTrigger: HTMLElement | undefined;
-let ignoreMessageHoldClick = false;
-let messageHold:
-  { timer: number; pointerId: number; x: number; y: number } | undefined;
+const chatMenu = ref<InstanceType<typeof ActionMenu>>();
+const menuChat = ref<Chat>();
+const chatMenuTouch = ref(false);
+let chatMenuTrigger: HTMLButtonElement | undefined;
+const chatNotice = ref("");
+const chatNoticeKey = ref(0);
+let chatNoticeTimer: number | undefined;
+let ignoreHoldClick = false;
+type Hold = { timer: number; pointerId: number; x: number; y: number };
+let messageHold: Hold | undefined;
+let chatHold: Hold | undefined;
 const deleteDialog = ref<HTMLDialogElement>();
 const deletion = ref<{
   message: ConfirmedMessage;
@@ -715,6 +779,7 @@ watch(activeId, () => {
   panel.value = null;
   editing.value = undefined;
   cancelMessageHold();
+  cancelChatHold();
   closeMessageMenu();
   closeReaders(false);
   if (deleteDialog.value?.open) closeDelete(false);
@@ -1025,6 +1090,187 @@ function clearMobileSelection() {
   }
 }
 
+function chatLink(chatId: string) {
+  return router.resolve({ path: "/app", query: { chat: chatId } }).href;
+}
+
+const chatMenuItems = computed<ActionMenuItem[]>(() => {
+  const chat = menuChat.value;
+  if (!chat) return [];
+  const unread = chat.newCount > 0;
+  const pinned = chat.kind === "SAVED";
+  return [
+    ...(chatMenuTouch.value
+      ? []
+      : [
+          {
+            id: "new-tab",
+            label: "открыть в новой вкладке",
+            icon: SquareArrowOutUpRight,
+            select: () => openChatInNewTab(chat),
+          },
+        ]),
+    {
+      id: "preview",
+      label: "быстрое превью",
+      icon: Eye,
+      select: showChatPlaceholder,
+    },
+    {
+      id: "folder",
+      label: "добавить в папку",
+      icon: FolderPlus,
+      select: showChatPlaceholder,
+    },
+    {
+      id: "read",
+      label: unread ? "отметить как прочитанное" : "отметить как непрочитанное",
+      icon: unread ? MessageCircleCheck : UnreadMenuIcon,
+      select: showChatPlaceholder,
+    },
+    {
+      id: "pin",
+      label: pinned ? "открепить сверху" : "закрепить сверху",
+      icon: pinned ? PinOff : Pin,
+      select: showChatPlaceholder,
+    },
+    {
+      id: "mute",
+      label: "отключить уведомления…",
+      icon: BellOff,
+      select: showChatPlaceholder,
+    },
+    {
+      id: "archive",
+      label: "в архив",
+      icon: Archive,
+      select: showChatPlaceholder,
+    },
+    {
+      id: "delete",
+      label: "удалить чат",
+      icon: Trash2,
+      danger: true,
+      select: showChatPlaceholder,
+    },
+  ];
+});
+
+function openChatMenu(
+  chat: Chat,
+  trigger: HTMLButtonElement,
+  x: number,
+  y: number,
+  touch = false,
+) {
+  const menu = chatMenu.value;
+  const popup = menu?.element;
+  if (!menu || !popup) return;
+  closeMessageMenu();
+  openAttachmentMenu()?.hidePopover();
+  chatMenuTouch.value = touch;
+  chatMenuTrigger = trigger;
+  menuChat.value = chat;
+  void nextTick(() => {
+    if (menuChat.value?.id !== chat.id || !trigger.isConnected) return;
+    menu.show();
+    const { width, height } = popup.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const left = viewport?.offsetLeft ?? 0;
+    const top = viewport?.offsetTop ?? 0;
+    const right = left + (viewport?.width ?? window.innerWidth);
+    const bottom = top + (viewport?.height ?? window.innerHeight);
+    popup.style.left =
+      Math.max(left + 8, Math.min(x, right - width - 8)) + "px";
+    popup.style.top =
+      Math.max(top + 8, Math.min(y + 4, bottom - height - 8)) + "px";
+    menu.focusFirst();
+  });
+}
+
+function closeChatMenu(restoreFocus = false) {
+  chatMenu.value?.hide();
+  menuChat.value = undefined;
+  if (restoreFocus) chatMenuTrigger?.focus({ preventScroll: true });
+}
+
+function showChatPlaceholder() {
+  closeChatMenu(true);
+  window.clearTimeout(chatNoticeTimer);
+  chatNotice.value = PLACEHOLDER_NOTICE;
+  chatNoticeKey.value++;
+  chatNoticeTimer = window.setTimeout(() => {
+    chatNotice.value = "";
+    chatNoticeTimer = undefined;
+  }, CHAT_NOTICE_MS);
+}
+
+function openChatInNewTab(chat: Chat) {
+  closeChatMenu(true);
+  window.open(chatLink(chat.id), "_blank", "noopener");
+}
+
+function showChatContextMenu(event: MouseEvent, chat: Chat) {
+  event.preventDefault();
+  event.stopPropagation();
+  if (isTouchContextMenu(event)) return;
+  if (menuChat.value?.id === chat.id && chatMenu.value?.isOpen()) {
+    closeChatMenu(true);
+    return;
+  }
+  if (!(event.currentTarget instanceof HTMLButtonElement)) return;
+  openChatMenu(chat, event.currentTarget, event.clientX, event.clientY);
+}
+
+const messageMenuItems = computed<ActionMenuItem[]>(() => {
+  const message = menuMessage.value;
+  if (!message) return [];
+  return [
+    ...(message.senderId === user.value?.id
+      ? [
+          {
+            id: "edit",
+            label: "редактировать",
+            icon: Pencil,
+            disabled: !!editing.value,
+            select: () => startEdit(message),
+          },
+        ]
+      : []),
+    ...(message.text
+      ? [
+          {
+            id: "copy",
+            label: "копировать текст",
+            icon: Copy,
+            select: () => void copyMessage(message),
+          },
+        ]
+      : []),
+    ...(canShowReaders(message)
+      ? [
+          {
+            id: "readers",
+            label: "кто прочитал",
+            icon: Users,
+            select: () => showReaders(message),
+          },
+        ]
+      : []),
+    ...(canDelete(message)
+      ? [
+          {
+            id: "delete",
+            label: "удалить",
+            icon: Trash2,
+            danger: true,
+            select: () => askDelete(message),
+          },
+        ]
+      : []),
+  ];
+});
+
 function openMessageMenu(
   message: ConfirmedMessage,
   trigger: HTMLElement,
@@ -1032,34 +1278,45 @@ function openMessageMenu(
   y: number,
 ) {
   const menu = messageMenu.value;
-  if (!menu) return;
+  const popup = menu?.element;
+  if (!menu || !popup) return;
+  closeChatMenu();
   messageMenuTrigger = trigger;
   menuMessage.value = message;
   copyError.value = false;
   void nextTick(() => {
     if (menuMessage.value !== message || !trigger.isConnected) return;
     clearMobileSelection();
-    if (!menu.matches(":popover-open")) menu.showPopover();
-    const { width, height } = menu.getBoundingClientRect();
+    menu.show();
+    const { width, height } = popup.getBoundingClientRect();
     const viewport = window.visualViewport;
     const left = viewport?.offsetLeft ?? 0;
     const top = viewport?.offsetTop ?? 0;
     const right = left + (viewport?.width ?? window.innerWidth);
     const bottom = top + (viewport?.height ?? window.innerHeight);
-    menu.style.left = Math.max(left + 8, Math.min(x, right - width - 8)) + "px";
-    menu.style.top =
+    popup.style.left =
+      Math.max(left + 8, Math.min(x, right - width - 8)) + "px";
+    popup.style.top =
       Math.max(top + 8, Math.min(y + 4, bottom - height - 8)) + "px";
-    menu
-      .querySelector<HTMLButtonElement>("button:not(:disabled)")
-      ?.focus({ preventScroll: true });
+    menu.focusFirst();
   });
 }
 
 function closeMessageMenu(restoreFocus = false) {
-  messageMenu.value?.hidePopover();
+  messageMenu.value?.hide();
   menuMessage.value = undefined;
-  ignoreMessageHoldClick = false;
   if (restoreFocus) messageMenuTrigger?.focus({ preventScroll: true });
+}
+
+function isTouchContextMenu(event: MouseEvent) {
+  return (
+    (event instanceof PointerEvent && event.pointerType === "touch") ||
+    (
+      event as MouseEvent & {
+        sourceCapabilities?: { firesTouchEvents?: boolean };
+      }
+    ).sourceCapabilities?.firesTouchEvents === true
+  );
 }
 
 function showContextMenu(event: MouseEvent, message?: ConfirmedMessage) {
@@ -1069,8 +1326,19 @@ function showContextMenu(event: MouseEvent, message?: ConfirmedMessage) {
   )
     return;
   event.preventDefault();
-  if (event instanceof PointerEvent && event.pointerType === "touch") return;
-  openMessageMenu(message, event.currentTarget, event.clientX, event.clientY);
+  if (isTouchContextMenu(event)) return;
+  if (
+    menuMessage.value?.messageId === message.messageId &&
+    messageMenu.value?.isOpen()
+  ) {
+    closeMessageMenu(true);
+    return;
+  }
+  const trigger =
+    event.currentTarget.querySelector<HTMLElement>(
+      ":scope > .message-bubble",
+    ) ?? event.currentTarget;
+  openMessageMenu(message, trigger, event.clientX, event.clientY);
 }
 
 function showKeyboardMenu(event: KeyboardEvent, message?: ConfirmedMessage) {
@@ -1089,21 +1357,23 @@ function showKeyboardMenu(event: KeyboardEvent, message?: ConfirmedMessage) {
 function startMessageHold(event: PointerEvent, message?: ConfirmedMessage) {
   if (event.pointerType !== "touch") return;
   cancelMessageHold();
-  const trigger = event.currentTarget;
+  const row = event.currentTarget;
   if (
     !event.isPrimary ||
     !hasMessageActions(message) ||
-    !(trigger instanceof HTMLElement)
+    !(row instanceof HTMLElement)
   )
     return;
+  const trigger =
+    row.querySelector<HTMLElement>(":scope > .message-bubble") ?? row;
   const { pointerId, clientX: x, clientY: y } = event;
   const timer = window.setTimeout(() => {
     messageHold = undefined;
     if (activeFeed.value?.messages.has(message.messageId)) {
-      ignoreMessageHoldClick = true;
+      ignoreHoldClick = true;
       openMessageMenu(message, trigger, x, y);
     }
-  }, MESSAGE_HOLD_MS);
+  }, HOLD_MS);
   messageHold = { timer, pointerId, x, y };
 }
 
@@ -1111,7 +1381,7 @@ function moveMessageHold(event: PointerEvent) {
   if (messageHold?.pointerId !== event.pointerId) return;
   if (
     Math.hypot(event.clientX - messageHold.x, event.clientY - messageHold.y) >
-    MESSAGE_HOLD_MOVE_PX
+    HOLD_MOVE_PX
   )
     cancelMessageHold();
 }
@@ -1119,6 +1389,40 @@ function moveMessageHold(event: PointerEvent) {
 function cancelMessageHold() {
   window.clearTimeout(messageHold?.timer);
   messageHold = undefined;
+}
+
+function startChatHold(event: PointerEvent, chat: Chat) {
+  if (event.pointerType !== "touch") return;
+  cancelChatHold();
+  const trigger = event.currentTarget;
+  if (!event.isPrimary || !(trigger instanceof HTMLButtonElement)) return;
+  const { pointerId, clientX: x, clientY: y } = event;
+  const timer = window.setTimeout(() => {
+    chatHold = undefined;
+    if (!trigger.isConnected) return;
+    ignoreHoldClick = true;
+    openChatMenu(chat, trigger, x, y, true);
+  }, HOLD_MS);
+  chatHold = { timer, pointerId, x, y };
+}
+
+function moveChatHold(event: PointerEvent) {
+  if (chatHold?.pointerId !== event.pointerId) return;
+  if (
+    Math.hypot(event.clientX - chatHold.x, event.clientY - chatHold.y) >
+    HOLD_MOVE_PX
+  )
+    cancelChatHold();
+}
+
+function cancelChatHold() {
+  window.clearTimeout(chatHold?.timer);
+  chatHold = undefined;
+}
+
+function onChatListScroll() {
+  cancelChatHold();
+  closeChatMenu();
 }
 
 function historyPosition(viewport: HTMLElement): HistoryPosition {
@@ -1295,66 +1599,50 @@ function onHistoryScroll(event: Event) {
 }
 
 let dismissedMenuOnTouch = false;
-function dismissMessageMenu(event: PointerEvent) {
+function dismissMenus(event: PointerEvent) {
   // pointerdown предшествует touchstart. Один жест закрывает только меню.
   dismissedMenuOnTouch =
     event.pointerType === "touch" &&
     !!openAttachmentMenu() &&
     !(event.target instanceof Element && event.target.closest("[popover]"));
-  ignoreMessageHoldClick = false;
+  if (event.isPrimary) ignoreHoldClick = false;
   if (messageHold && messageHold.pointerId !== event.pointerId)
     cancelMessageHold();
+  if (chatHold && chatHold.pointerId !== event.pointerId) cancelChatHold();
+  const target = event.target instanceof Node ? event.target : null;
+  if (!target) return;
   if (
     menuMessage.value &&
-    event.target instanceof Node &&
-    !messageMenu.value?.contains(event.target)
+    !messageMenu.value?.element?.contains(target) &&
+    !(
+      event.pointerType !== "touch" &&
+      (event.button === 2 || event.ctrlKey) &&
+      target instanceof Element &&
+      target.closest(".message-row.menu-open")
+    )
   ) {
     dismissedMenuOnTouch = event.pointerType === "touch";
     closeMessageMenu();
   }
+  if (
+    menuChat.value &&
+    !chatMenu.value?.element?.contains(target) &&
+    !(
+      event.pointerType !== "touch" &&
+      (event.button === 2 || event.ctrlKey) &&
+      target instanceof Element &&
+      target.closest(".chat-item")
+    )
+  ) {
+    closeChatMenu();
+  }
 }
 
-function onMessageMenuClick(event: MouseEvent) {
-  if (!ignoreMessageHoldClick || event.detail === 0) return;
+function onHoldClick(event: MouseEvent) {
+  if (!ignoreHoldClick || event.detail === 0) return;
+  ignoreHoldClick = false;
   event.preventDefault();
   event.stopPropagation();
-}
-
-function onMessageMenuKey(event: KeyboardEvent) {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeMessageMenu(true);
-    return;
-  }
-  const buttons = Array.from(
-    messageMenu.value?.querySelectorAll<HTMLButtonElement>(
-      "button:not(:disabled)",
-    ) ?? [],
-  );
-  if (!buttons.length) return;
-  const current = buttons.findIndex(
-    (button) => button === document.activeElement,
-  );
-  const last = buttons.length - 1;
-  let next: number;
-  switch (event.key) {
-    case "ArrowDown":
-      next = current === last ? 0 : current + 1;
-      break;
-    case "ArrowUp":
-      next = current <= 0 ? last : current - 1;
-      break;
-    case "Home":
-      next = 0;
-      break;
-    case "End":
-      next = last;
-      break;
-    default:
-      return;
-  }
-  event.preventDefault();
-  buttons[next]?.focus();
 }
 
 async function copyMessage(message: ConfirmedMessage) {
@@ -1928,6 +2216,24 @@ async function navigateChat(chatId: string | null, fromKeyboard = false) {
   scheduleVisibleRead();
 }
 
+watch(
+  [
+    linkedChatId,
+    () =>
+      !!linkedChatId.value &&
+      chats.value.some((chat) => chat.id === linkedChatId.value),
+  ],
+  async ([id, available]) => {
+    if (!id || !available) return;
+    if (activeId.value !== id) await navigateChat(id);
+    if (linkedChatId.value !== id || activeId.value !== id) return;
+    const query = { ...route.query };
+    delete query.chat;
+    await router.replace({ path: route.path, query, hash: route.hash });
+  },
+  { immediate: true },
+);
+
 function selectChat(chatId: string, event: MouseEvent) {
   const row = event.currentTarget;
   if (row instanceof HTMLButtonElement) {
@@ -1978,6 +2284,14 @@ function onChatListKey(event: KeyboardEvent) {
         : SIDEBAR_KEYBOARD_STEP;
     setSidebarWidth(sidebarWidth.value + step);
     saveSidebarWidth();
+    return;
+  }
+  if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+    event.preventDefault();
+    const chat = chats.value.find((chat) => chat.id === row.dataset.dialogId);
+    if (!chat) return;
+    const { left, bottom } = row.getBoundingClientRect();
+    openChatMenu(chat, row, left + 12, bottom - 4);
     return;
   }
   if (
@@ -2031,6 +2345,7 @@ function mobileBack() {
       dialog.close();
     return;
   }
+  if (menuChat.value) return closeChatMenu(true);
   if (menuMessage.value) return closeMessageMenu(true);
   const popover = openAttachmentMenu();
   if (popover) return popover.hidePopover();
@@ -2075,6 +2390,7 @@ const swipe = backSwipe(
       !modal.value &&
       !editing.value &&
       !menuMessage.value &&
+      !menuChat.value &&
       !savedSearchContext.value &&
       !root.querySelector("dialog[open]") &&
       !openAttachmentMenu()
@@ -2110,6 +2426,11 @@ function onEscape(event: KeyboardEvent) {
   if (modal.value === "profile" || modalLeaving.value) {
     event.preventDefault();
     closeModal();
+    return;
+  }
+  if (menuChat.value) {
+    event.preventDefault();
+    closeChatMenu(true);
     return;
   }
   if (
@@ -2277,7 +2598,8 @@ function trackKeyboard(event: FocusEvent) {
 watch(messengerViewport, updateVisibleViewport, { flush: "post" });
 onMounted(() => {
   window.addEventListener("keydown", onEscape);
-  window.addEventListener("pointerdown", dismissMessageMenu, true);
+  window.addEventListener("pointerdown", dismissMenus, true);
+  window.addEventListener("click", onHoldClick, true);
   window.addEventListener("resize", updateLayout);
   window.addEventListener("paste", pasteAttachments, { signal: screen.signal });
   window.addEventListener("dragover", preventFileNavigation, {
@@ -2298,7 +2620,8 @@ onUnmounted(() => {
   cancelAvatarTransition?.();
   viewTransition?.skipTransition();
   window.removeEventListener("keydown", onEscape);
-  window.removeEventListener("pointerdown", dismissMessageMenu, true);
+  window.removeEventListener("pointerdown", dismissMenus, true);
+  window.removeEventListener("click", onHoldClick, true);
   window.removeEventListener("resize", updateLayout);
   document.removeEventListener("visibilitychange", scheduleVisibleRead);
   window.visualViewport?.removeEventListener("resize", updateVisibleViewport);
@@ -2306,8 +2629,10 @@ onUnmounted(() => {
   if (keyboardFrame !== undefined) cancelAnimationFrame(keyboardFrame);
   if (readFrame !== undefined) window.cancelAnimationFrame(readFrame);
   historyResize.disconnect();
+  window.clearTimeout(chatNoticeTimer);
   screen.abort();
   cancelMessageHold();
+  cancelChatHold();
   messaging.stop();
 });
 async function openLive(peerId: string) {
@@ -2521,6 +2846,7 @@ function retry() {
         @touchstart.passive="startListTouch"
         @touchmove="containListTouch"
         @keydown="onChatListKey"
+        @scroll.passive="onChatListScroll"
       >
         <LoadingRows
           v-if="loadingList"
@@ -2574,6 +2900,12 @@ function retry() {
               !isMobile ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined
             "
             @click="selectChat(chat.id, $event)"
+            @pointerdown.capture.passive="startChatHold($event, chat)"
+            @pointermove.passive="moveChatHold"
+            @pointerup.passive="cancelChatHold"
+            @pointercancel.passive="cancelChatHold"
+            @pointerleave.passive="cancelChatHold"
+            @contextmenu="showChatContextMenu($event, chat)"
           >
             <span
               v-if="chat.namePending"
@@ -2856,6 +3188,7 @@ function retry() {
                       activeChat.group && message.senderId && !message.mine,
                     'run-continued': !startsRun,
                     'run-continues': !endsRun,
+                    'menu-open': menuMessage?.messageId === message.id,
                     'saved-search-match':
                       savedSearchContext?.messageId === message.id,
                   },
@@ -2865,6 +3198,15 @@ function retry() {
                 :data-incoming="
                   message.confirmed && !message.mine ? '' : undefined
                 "
+                @pointerdown.capture.passive="
+                  startMessageHold($event, message.confirmed)
+                "
+                @pointermove.passive="moveMessageHold"
+                @pointerup.passive="cancelMessageHold"
+                @pointercancel.passive="cancelMessageHold"
+                @pointerleave.passive="cancelMessageHold"
+                @contextmenu.capture="preventMobileBrowserAction"
+                @contextmenu="showContextMenu($event, message.confirmed)"
               >
                 <button
                   tabindex="-1"
@@ -2899,15 +3241,7 @@ function retry() {
                   :aria-haspopup="
                     hasMessageActions(message.confirmed) ? 'menu' : undefined
                   "
-                  @contextmenu="showContextMenu($event, message.confirmed)"
                   @keydown="showKeyboardMenu($event, message.confirmed)"
-                  @pointerdown.passive="
-                    startMessageHold($event, message.confirmed)
-                  "
-                  @pointermove.passive="moveMessageHold"
-                  @pointerup.passive="cancelMessageHold"
-                  @pointercancel.passive="cancelMessageHold"
-                  @pointerleave.passive="cancelMessageHold"
                 >
                   <span
                     v-if="activeChat.group && message.senderId && !message.mine"
@@ -3282,63 +3616,42 @@ function retry() {
       :auth-failure="messaging.authFailure"
       @close="closeAttachments"
     />
-    <div
+    <ActionMenu
       id="message-actions"
       ref="messageMenu"
-      class="message-actions chat-glass"
-      role="menu"
-      aria-label="действия с сообщением"
+      class="message-actions"
       popover="manual"
-      @click.capture="onMessageMenuClick"
-      @keydown="onMessageMenuKey"
-      @toggle="
-        !messageMenu?.matches(':popover-open') && (menuMessage = undefined)
-      "
+      label="действия с сообщением"
+      :items="messageMenuItems"
+      @contextmenu.prevent="closeMessageMenu(true)"
+      @toggle="!messageMenu?.isOpen() && (menuMessage = undefined)"
+      @dismiss="closeMessageMenu(true)"
     >
-      <template v-if="menuMessage">
-        <button
-          v-if="menuMessage.senderId === user?.id"
-          type="button"
-          role="menuitem"
-          tabindex="-1"
-          :disabled="!!editing"
-          @click="startEdit(menuMessage)"
-        >
-          <Pencil :size="17" aria-hidden="true" /> редактировать
-        </button>
-        <button
-          v-if="menuMessage.text"
-          type="button"
-          role="menuitem"
-          tabindex="-1"
-          @click="copyMessage(menuMessage)"
-        >
-          <Copy :size="17" aria-hidden="true" /> копировать текст
-        </button>
-        <button
-          v-if="canShowReaders(menuMessage)"
-          type="button"
-          role="menuitem"
-          tabindex="-1"
-          @click="showReaders(menuMessage)"
-        >
-          <Users :size="17" aria-hidden="true" /> кто прочитал
-        </button>
-        <button
-          v-if="canDelete(menuMessage)"
-          type="button"
-          role="menuitem"
-          tabindex="-1"
-          class="delete-action"
-          @click="askDelete(menuMessage)"
-        >
-          <Trash2 :size="17" aria-hidden="true" /> удалить
-        </button>
-        <p v-if="copyError" class="form-error" role="alert">
-          не удалось скопировать текст.
-        </p>
-      </template>
-    </div>
+      <p v-if="copyError" class="form-error" role="alert">
+        не удалось скопировать текст.
+      </p>
+    </ActionMenu>
+    <ActionMenu
+      id="chat-actions"
+      ref="chatMenu"
+      class="chat-actions"
+      popover="manual"
+      label="действия с чатом"
+      :items="chatMenuItems"
+      @contextmenu.prevent="closeChatMenu(true)"
+      @toggle="!chatMenu?.isOpen() && (menuChat = undefined)"
+      @dismiss="closeChatMenu(true)"
+    />
+    <p
+      v-if="chatNotice"
+      :key="chatNoticeKey"
+      class="chat-notice chat-glass"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {{ chatNotice }}
+    </p>
     <dialog
       ref="readersDialog"
       class="modal-card confirmation-dialog readers-dialog chat-glass"
