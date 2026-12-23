@@ -206,3 +206,24 @@ test("upload retries keep the ticket and finalize identities through lost respon
   assert.equal(finalizeKeys[0], finalizeKeys[1]);
   assert.notEqual(uploadKeys[0], finalizeKeys[0]);
 });
+
+test("profile crop retains actual PNG fallback, WebP and JPEG encodings", async () => {
+  const { profileCropFile } = await vite.ssrLoadModule(
+    "/src/messaging/media.ts",
+  );
+  for (const [type, extension] of [
+    ["image/png", "png"],
+    ["image/webp", "webp"],
+    ["image/jpeg", "jpg"],
+  ]) {
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type });
+    const file = profileCropFile(blob);
+    assert.equal(file.name, `avatar.${extension}`);
+    assert.equal(file.type, type);
+    assert.deepEqual(await file.arrayBuffer(), await blob.arrayBuffer());
+    assert.equal(prepareUploads([file], "avatar")[0].mediaType, type);
+    assert.equal(profileCropFile(blob, true).name, `banner.${extension}`);
+  }
+  assert.equal(profileCropFile(null), null);
+  assert.equal(profileCropFile(new Blob(["x"], { type: "text/plain" })), null);
+});

@@ -34,6 +34,18 @@ function accept(types: Record<string, string>) {
   ].join(",");
 }
 
+// Canvas may return PNG when its requested WebP encoder is unavailable.
+export function profileCropFile(
+  blob: Blob | null,
+  banner = false,
+): File | null {
+  if (!blob || !Object.hasOwn(IMAGE_TYPES, blob.type)) return null;
+  const extension = IMAGE_TYPES[blob.type as keyof typeof IMAGE_TYPES];
+  return new File([blob], `${banner ? "banner" : "avatar"}.${extension}`, {
+    type: blob.type,
+  });
+}
+
 export const AVATAR_ACCEPT = accept(AVATAR_TYPES);
 export const BANNER_ACCEPT = accept(BANNER_TYPES);
 export const FILE_ACCEPT = accept(ATTACHMENT_TYPES);
