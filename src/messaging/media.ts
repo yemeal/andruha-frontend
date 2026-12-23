@@ -6,6 +6,7 @@ export const MAX_FILE_SIZE = 25 * MIB;
 const MAX_TOTAL_SIZE = 50 * MIB;
 const MAX_ATTACHMENTS = 10;
 const MAX_AVATAR_SIZE = 5 * MIB;
+const MAX_BANNER_SIZE = 12.5 * MIB;
 const IMAGE_TYPES = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -20,6 +21,10 @@ const ATTACHMENT_TYPES: Record<string, string> = {
   "application/pdf": "pdf",
 };
 const AVATAR_TYPES: Record<string, string> = IMAGE_TYPES;
+const BANNER_TYPES: Record<string, string> = {
+  ...IMAGE_TYPES,
+  "image/gif": "gif",
+};
 
 function accept(types: Record<string, string>) {
   return [
@@ -30,6 +35,7 @@ function accept(types: Record<string, string>) {
 }
 
 export const AVATAR_ACCEPT = accept(AVATAR_TYPES);
+export const BANNER_ACCEPT = accept(BANNER_TYPES);
 export const FILE_ACCEPT = accept(ATTACHMENT_TYPES);
 export const PHOTO_VIDEO_ACCEPT = accept({
   ...IMAGE_TYPES,
@@ -103,7 +109,18 @@ type UploadTicket = {
   status: "pending" | "ready";
   upload: DownloadTicket & { method: string; headers: Record<string, string> };
 };
-type Purpose = "message_attachment" | "avatar";
+type Purpose = "message_attachment" | "avatar" | "profile_banner_source";
+export type BannerCrop = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+export type BannerRendition = {
+  objectId: string;
+  posterId: string;
+  sourceObjectId: string;
+};
 type UploadStage = "ticket" | "upload" | "finalize";
 
 export function attachmentLabel(mediaType?: string) {
@@ -193,14 +210,21 @@ function inspectFiles(
   purpose: Purpose = "message_attachment",
 ) {
   if (purpose === "message_attachment") checkAttachmentCount(files.length);
-  const types = purpose === "avatar" ? AVATAR_TYPES : ATTACHMENT_TYPES;
+  const types =
+    purpose === "avatar"
+      ? AVATAR_TYPES
+      : purpose === "profile_banner_source"
+        ? BANNER_TYPES
+        : ATTACHMENT_TYPES;
   return files.map((file) => {
     const type = mediaType(file, types);
     if (!type) {
       const formats =
         purpose === "avatar"
           ? "JPEG, PNG и WebP"
-          : "JPEG, PNG, WebP, GIF, MP4, MP3, OGG и PDF";
+          : purpose === "profile_banner_source"
+            ? "JPEG, PNG, WebP и GIF"
+            : "JPEG, PNG, WebP, GIF, MP4, MP3, OGG и PDF";
       throw new Error(
         `формат «${file.name}» не поддерживается. выбери ${formats}.`,
       );
@@ -239,10 +263,28 @@ export function prepareUploads(
   );
   checkSizes(
     originals.map(({ file }) => file),
-    purpose === "avatar" ? MAX_AVATAR_SIZE : MAX_FILE_SIZE,
+    purpose === "avatar"
+      ? MAX_AVATAR_SIZE
+      : purpose === "profile_banner_source"
+        ? MAX_BANNER_SIZE
+        : MAX_FILE_SIZE,
   );
   return entries.map(({ file, mediaType }) =>
     createUpload(file, mediaType, purpose),
+  );
+}
+
+export function cropProfileBanner(
+  sourceId: string,
+  crop: BannerCrop,
+  key: string,
+  signal: AbortSignal,
+) {
+  return mediaJson<BannerRendition>(
+    `/api/v1/objects/${encodeURIComponent(sourceId)}/profile-banner/crop`,
+    key,
+    signal,
+    crop,
   );
 }
 

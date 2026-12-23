@@ -31,6 +31,7 @@ import {
   type CachedHistory,
 } from "./browserCache";
 import { createMediaCache } from "./mediaCache";
+import { createProfileMediaCache } from "./profileAvatars";
 import {
   fetchMedia,
   MediaUploadError,
@@ -49,6 +50,7 @@ import {
   createListPresence,
   createPresence,
   MAX_VISIBLE_MEMBERS,
+  type PresenceActivity,
 } from "./presence";
 
 const RECEIPT_RETRY_DELAY = 5000;
@@ -137,6 +139,10 @@ function withPreview(
 
 export function createMessagingSession(sessionExpired: () => void) {
   const controller = new AbortController();
+  const profileMedia = createProfileMediaCache(
+    controller.signal,
+    () => ownerId,
+  );
   const http = messagingHttp(controller.signal);
   const downloadMedia = createMediaDownloads(http);
   const activeId = ref<string | null>(null);
@@ -253,12 +259,14 @@ export function createMessagingSession(sessionExpired: () => void) {
   let receiptDue = 0;
   let sendingReceipts = false;
   const presenceAvailable = ref(false);
+  const selfPresence = shallowRef<PresenceActivity>();
   const listPresenceAvailable = ref(false);
   let visibleDirects: readonly string[] = [];
   let groupPresence: { dialogId: string; users: string[] } | null = null;
   const realtime = createRealtime({
     ready() {
       connecting.value = false;
+      selfPresence.value = { online: true, lastSeenAt: null };
       watchTyping();
       presenceAvailable.value = realtime.canWatchPresence;
       listPresenceAvailable.value = realtime.canWatchListPresence;
@@ -276,6 +284,8 @@ export function createMessagingSession(sessionExpired: () => void) {
     disconnected() {
       caughtUp = false;
       connecting.value = true;
+      if (selfPresence.value?.online)
+        selfPresence.value = { online: false, lastSeenAt: Date.now() };
       window.clearTimeout(retryTimer);
       retryTimer = undefined;
       notices.clear();
@@ -775,9 +785,10 @@ export function createMessagingSession(sessionExpired: () => void) {
           if (profiles.get(id) !== before.get(id)) continue;
           const profile = byId.get(id);
           if (profile) {
-            profiles.set(id, profile);
+            rememberProfile(profile);
             lastProfileAttempt.delete(id);
           } else {
+            profileMedia.invalidate(id);
             profiles.delete(id);
             lastProfileAttempt.set(id, Date.now() + LIST_REFRESH_INTERVAL);
           }
@@ -799,7 +810,20 @@ export function createMessagingSession(sessionExpired: () => void) {
   }
 
   function rememberProfile(profile: PublicProfile) {
-    if (live()) profiles.set(profile.user_id, profile);
+    if (!live()) return;
+    const previous = profiles.get(profile.user_id);
+    if (previous?.avatar_key !== profile.avatar_key)
+      profileMedia.invalidate(profile.user_id, "avatar");
+    const before = previous?.banner;
+    const after = profile.banner;
+    if (
+      before?.kind === "file" &&
+      (after?.kind !== "file" ||
+        after.object_id !== before.object_id ||
+        after.poster_id !== before.poster_id)
+    )
+      profileMedia.invalidate(profile.user_id, "banner");
+    profiles.set(profile.user_id, profile);
   }
 
   function mergeCard(dialog: DialogSnapshot) {
@@ -1083,16 +1107,17 @@ export function createMessagingSession(sessionExpired: () => void) {
     }
   }
 
-  async function openDirect(peerId: string) {
-    if (!live()) return false;
+  async function openDirect(peerId: string, signal?: AbortSignal) {
+    if (!live() || signal?.aborted) return false;
     try {
-      const { dialog } = await http.direct(peerId);
-      if (!live()) return false;
+      const { dialog } = await http.direct(peerId, signal);
+      if (!live() || signal?.aborted) return false;
       rememberCard(dialog);
       select(dialog.dialogId);
       void refreshList();
       return true;
     } catch (cause) {
+      if (signal?.aborted) return false;
       if (!authFailure(cause)) throw cause;
       return false;
     }
@@ -1866,6 +1891,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   function stop(clearCache = false) {
     if (controller.signal.aborted) return;
     controller.abort();
+    selfPresence.value = undefined;
     media?.close();
     storage?.close(clearCache);
     persisted.clear();
@@ -1924,6 +1950,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     ),
     typingUsers: typing.usersByDialog,
     presenceAvailable,
+    selfPresence,
     presenceActivities: presence.activities,
     presencePending: presence.pending,
     presenceClock: presence.clock,
@@ -2005,6 +2032,8 @@ export function createMessagingSession(sessionExpired: () => void) {
       return () => sharedChanges.delete(listener);
     },
     avatarBlob,
+    profileAvatarBlob: profileMedia.readAvatar,
+    profileBannerBlob: profileMedia.readBanner,
     rememberProfile,
     runGroup,
     authFailure,

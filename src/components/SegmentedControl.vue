@@ -1,11 +1,12 @@
 <script setup lang="ts" generic="Value extends string">
-import { computed, useId } from "vue";
+import { computed, nextTick, useId } from "vue";
 
 const props = defineProps<{
   modelValue: Value;
   options: readonly { value: Value; label: string }[];
   label: string;
   disabled?: boolean;
+  keyboard?: boolean;
 }>();
 const emit = defineEmits<{
   "update:modelValue": [value: Value, control: HTMLInputElement];
@@ -15,9 +16,19 @@ const activeIndex = computed(() =>
   props.options.findIndex((option) => option.value === props.modelValue),
 );
 
-function select(value: Value, event: Event) {
-  if (event.currentTarget instanceof HTMLInputElement)
-    emit("update:modelValue", value, event.currentTarget);
+async function select(value: Value, event: Event) {
+  if (!(event.currentTarget instanceof HTMLInputElement)) return;
+  const control = event.currentTarget;
+  emit("update:modelValue", value, control);
+  await nextTick();
+  if (props.modelValue !== value) {
+    const group = control.closest(".segmented-control");
+    for (const input of group?.querySelectorAll<HTMLInputElement>(
+      'input[type="radio"]',
+    ) ?? []) {
+      input.checked = input.value === props.modelValue;
+    }
+  }
 }
 </script>
 
@@ -42,7 +53,7 @@ function select(value: Value, event: Event) {
       class="segmented-option"
     >
       <input
-        tabindex="-1"
+        :tabindex="keyboard && modelValue === option.value ? 0 : -1"
         type="radio"
         :name="name"
         :value="option.value"
@@ -101,6 +112,10 @@ function select(value: Value, event: Event) {
 }
 .segmented-option:has(input:checked) {
   color: var(--ink);
+}
+.segmented-option:has(input:focus-visible) {
+  outline: 2px solid var(--violet-dark);
+  outline-offset: -2px;
 }
 .segmented-option:has(input:disabled) {
   cursor: not-allowed;

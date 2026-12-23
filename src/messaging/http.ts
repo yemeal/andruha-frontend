@@ -194,12 +194,13 @@ export function messagingHttp(signal: AbortSignal) {
         signal,
         cache: "no-store",
       }),
-    direct: (peerId: string) =>
+    direct: (peerId: string, signal?: AbortSignal) =>
       json<{ dialog: DialogSnapshot; created: boolean }>(
         prefix + "/direct" + query(null),
         {
           method: "POST",
           body: JSON.stringify({ peerId }),
+          signal,
         },
       ),
     saved: () =>

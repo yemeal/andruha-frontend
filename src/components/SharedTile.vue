@@ -4,30 +4,19 @@ import { Image, Play } from "@lucide/vue";
 import type { SharedItem } from "../messaging/http";
 import type { createMessagingSession } from "../messaging/session";
 import { microPreviewUrl } from "../messaging/media";
-import MediaViewer from "./MediaViewer.vue";
-import {
-  failedFrame,
-  loadFrame,
-  mediaFrame,
-  releaseFrame,
-  type MediaFrame,
-} from "../messaging/mediaFrame";
 
 const props = defineProps<{
   dialogId: string;
   item: SharedItem;
   messaging: ReturnType<typeof createMessagingSession>;
+  keyboard?: boolean;
 }>();
+const emit = defineEmits<{ open: [thumbnail: HTMLButtonElement] }>();
 const button = ref<HTMLButtonElement>();
-const current = ref<MediaFrame>();
-let reader: AbortController | undefined;
 const image = ref("");
 const imageReady = ref(false);
 const microPreview = computed(() =>
   microPreviewUrl(props.item.attachment ?? undefined),
-);
-const viewerPoster = computed(() =>
-  imageReady.value ? image.value : microPreview.value || image.value,
 );
 const video = computed(() =>
   props.item.attachment?.mediaType.startsWith("video/"),
@@ -62,36 +51,15 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect();
   controller.abort();
-  close();
   if (image.value) URL.revokeObjectURL(image.value);
 });
 function open() {
-  const attachment = props.item.attachment;
-  if (!attachment || current.value) return;
-  current.value = mediaFrame(attachment);
-  reader = new AbortController();
-  load();
+  if (props.item.attachment && button.value) emit("open", button.value);
 }
 function failedThumbnail() {
   if (image.value) URL.revokeObjectURL(image.value);
   image.value = "";
   imageReady.value = false;
-}
-function load() {
-  if (!current.value || !reader) return;
-  void loadFrame(
-    current.value,
-    props.messaging.sharedReader(props.item),
-    props.dialogId,
-    props.item.messageId,
-    reader.signal,
-  );
-}
-function close() {
-  reader?.abort();
-  reader = undefined;
-  if (current.value) releaseFrame(current.value);
-  current.value = undefined;
 }
 </script>
 <template>
@@ -100,7 +68,8 @@ function close() {
     type="button"
     class="photo-tile"
     data-ui-button="icon"
-    tabindex="-1"
+    :tabindex="keyboard ? 0 : -1"
+    :data-shared-item="item.messageId + '/' + item.ordinal"
     :aria-label="
       (video ? 'открыть видео ' : 'открыть фото ') +
       (item.attachment?.fileName ?? '')
@@ -130,16 +99,6 @@ function close() {
     /></span>
     <Image v-else-if="!image && !microPreview" :size="22" aria-hidden="true" />
   </button>
-  <MediaViewer
-    v-if="current"
-    :kind="current.kind"
-    :attachment="current"
-    :thumbnail="button"
-    :poster="viewerPoster"
-    @error="failedFrame(current)"
-    @retry="load"
-    @closed="close"
-  />
 </template>
 <style scoped>
 .photo-tile {

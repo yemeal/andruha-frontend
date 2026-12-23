@@ -1,4 +1,5 @@
 import type { Message, SharedItem } from "./http";
+import { normalizeUsername, USERNAME_PATTERN } from "../username.ts";
 
 export function webAddress(raw: string) {
   try {
@@ -22,10 +23,12 @@ export function webAddress(raw: string) {
   }
 }
 
+type TextPart = { text: string; url?: URL; ordinal?: number; mention?: string };
+
 export function linkParts(text: string) {
   const pattern =
     /(?<![\p{L}\p{N}_@/])(?:https?:\/\/|www\.)[^\s<>"'«»“”\u0000-\u001f\u007f\\\u202a-\u202e\u2066-\u2069]+/giu;
-  const parts: { text: string; url?: URL; ordinal?: number }[] = [];
+  const parts: TextPart[] = [];
   let start = 0;
   let ordinal = 0;
   for (const match of text.matchAll(pattern)) {
@@ -49,6 +52,29 @@ export function linkParts(text: string) {
   }
   if (start < text.length) parts.push({ text: text.slice(start) });
   return parts;
+}
+
+// Сначала выделяем ссылки целиком, сохраняя их номера для предпросмотра.
+export function messageParts(text: string): TextPart[] {
+  const parts = linkParts(text);
+  if (!text.includes("@")) return parts;
+  return parts.flatMap((part) => {
+    if (part.url || !part.text.includes("@")) return [part];
+    const result: TextPart[] = [];
+    const pattern =
+      /(?<![\p{L}\p{M}\p{N}_@/\\])@[A-Za-z0-9_]+(?![\p{L}\p{M}\p{N}_@])/gu;
+    let start = 0;
+    for (const match of part.text.matchAll(pattern)) {
+      const mention = normalizeUsername(match[0]);
+      if (!USERNAME_PATTERN.test(mention)) continue;
+      if (start < match.index)
+        result.push({ text: part.text.slice(start, match.index) });
+      result.push({ text: match[0], mention });
+      start = match.index + match[0].length;
+    }
+    if (start < part.text.length) result.push({ text: part.text.slice(start) });
+    return result;
+  });
 }
 
 export function messageItems(message: Message): SharedItem[] {

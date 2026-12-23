@@ -3,6 +3,8 @@
   --ui-control-radius: calc(var(--ui-control-height) / 2);
   --ui-error-ink: #923044;
   --ui-error-fill: #fae9ec;
+  --ui-danger-surface: #a5344a;
+  --ui-danger-hover: #922b40;
   --ui-field-fill: #e3e7f3b8;
   --ui-control-rim:
     inset 0 1px 0 #fff, inset 0 -1px 0 #8290c33b, inset 0 7px 12px -11px #fff;
@@ -34,6 +36,8 @@
 [data-theme="dark"] {
   --ui-error-ink: #ffa5a1;
   --ui-error-fill: #42232b;
+  --ui-danger-surface: #813649;
+  --ui-danger-hover: #994055;
 }
 [data-ui-field]:not([data-ui-field="composer"]) {
   background-color: var(--chat-field, var(--ui-field-fill));
@@ -119,8 +123,7 @@ textarea[data-ui-field] {
   font-weight: 600;
 }
 [data-ui-button="primary"],
-[data-ui-button="secondary"],
-[data-ui-button="danger"] {
+[data-ui-button="secondary"] {
   min-height: var(--ui-control-height);
   padding-inline: 16px;
   box-shadow: var(--chat-glass-rim, var(--ui-control-rim));
@@ -131,17 +134,24 @@ textarea[data-ui-field] {
   background-color: var(--chat-field, var(--ui-field-fill));
   background-image: var(--chat-glass-sheen, none);
 }
-[data-ui-button="danger"] {
-  color: var(--ui-error-ink);
-}
-[data-ui-button="primary"] {
+[data-ui-button="primary"],
+button[data-ui-button="danger"] {
   color: white;
-  background-color: var(--violet-surface);
   background-image: var(--chat-accent-sheen, none);
   box-shadow: var(--chat-accent-rim, var(--ui-control-rim));
 }
+[data-ui-button="primary"] {
+  background-color: var(--violet-surface);
+}
+button[data-ui-button="danger"] {
+  border: 0;
+  background-color: var(--ui-danger-surface);
+}
 [data-ui-button="primary"]:hover:not(:disabled) {
   background-color: var(--chat-primary-hover, var(--violet-dark));
+}
+button[data-ui-button="danger"]:hover:not(:disabled) {
+  background-color: var(--ui-danger-hover);
 }
 /* Оба снимка профиля должны содержать конечные цвета своих тем. */
 .is-appearance-transition
