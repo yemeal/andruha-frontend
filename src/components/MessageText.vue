@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { Play } from "@lucide/vue";
 import { temporary } from "../messaging/http";
-import { linkParts, webAddress } from "../messaging/links";
+import { messageParts, webAddress } from "../messaging/links";
 import type { Message, LinkPreview, messagingHttp } from "../messaging/http";
 import MediaViewer from "./MediaViewer.vue";
 
@@ -11,7 +11,10 @@ const props = defineProps<{
   message?: Message;
   preview: ReturnType<typeof messagingHttp>["linkPreview"];
 }>();
-const parts = computed(() => linkParts(props.text));
+const emit = defineEmits<{
+  mention: [event: MouseEvent | FocusEvent, username: string];
+}>();
+const parts = computed(() => messageParts(props.text));
 const target = computed(
   () =>
     parts.value.find(
@@ -153,7 +156,9 @@ function openViewer() {
 </script>
 <template>
   <span class="message-text"
-    ><template v-for="(part, index) in parts" :key="index"
+    ><template
+      v-for="(part, index) in parts"
+      :key="part.mention ? index + ':' + part.mention : index"
       ><a
         v-if="part.url"
         class="message-link"
@@ -165,6 +170,18 @@ function openViewer() {
         @click.stop
         @contextmenu.stop
         >{{ part.text }}</a
+      ><button
+        v-else-if="part.mention"
+        class="message-mention"
+        type="button"
+        tabindex="-1"
+        @pointerenter="emit('mention', $event, part.mention)"
+        @pointerleave="emit('mention', $event, part.mention)"
+        @focus="emit('mention', $event, part.mention)"
+        @blur="emit('mention', $event, part.mention)"
+        @click.stop="emit('mention', $event, part.mention)"
+      >
+        {{ part.text }}</button
       ><template v-else>{{ part.text }}</template></template
     ><span
       v-if="target?.url"
@@ -266,6 +283,30 @@ function openViewer() {
 }
 .mine .message-link {
   color: inherit;
+}
+.message-mention {
+  max-width: 100%;
+  margin: 0;
+  padding: 0 0.18em;
+  border: 0;
+  border-radius: 0.42em;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--violet-dark);
+  font: inherit;
+  font-weight: 600;
+  vertical-align: baseline;
+  overflow-wrap: anywhere;
+  text-align: start;
+  user-select: inherit;
+  -webkit-user-select: inherit;
+  transition: background-color var(--chat-motion-fast) ease;
+}
+.mine .message-mention {
+  color: inherit;
+  background: #ffffff21;
+}
+.message-mention:is(:focus-visible, [aria-describedby]) {
+  background: color-mix(in srgb, currentColor 18%, transparent);
 }
 .publication {
   display: grid;

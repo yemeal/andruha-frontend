@@ -274,7 +274,21 @@
   ],
   "JS | requestAnimationFrame": ["animate", "animate", "tick", "tick"],
   "JS | startViewTransition": ["update"],
+  ".mention-glass-enter-active | transition": [
+    "transform var(--chat-motion-panel) var(--chat-motion-panel-spring)",
+    "border-radius var(--chat-motion-panel) var(--chat-motion-panel-spring)",
+    "opacity var(--chat-motion-history) ease-out"
+  ],
+  ".mention-glass-leave-active | transition": [
+    "transform var(--chat-motion-history) cubic-bezier(0.68,-0.095,0.77,0.35)",
+    "border-radius var(--chat-motion-history) ease-in",
+    "opacity var(--chat-motion-history) ease-in"
+  ],
+  ".message-mention | transition": [
+    "background-color var(--chat-motion-fast) ease"
+  ],
   "Vue | Transition": [
+    "name=mention-glass",
     "name=receipt-icon",
     "bind:name=isMobile ? 'chat-info' : 'chat-info-desktop'",
     "bind:css=!reducedMotion.matches | name=chat-modal"
