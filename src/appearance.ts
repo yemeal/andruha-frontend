@@ -4,6 +4,7 @@ import {
   getMyTheme,
   isTheme,
   updateMyTheme,
+  type ProfileSettings,
   type Theme,
   type ThemeSettings,
 } from "./api";
@@ -11,6 +12,7 @@ import {
 type ThemeWrite = { theme: Theme; etag: string; key: string };
 
 const REQUEST_TIMEOUT_MS = 8_000;
+const REFRESH_INTERVAL_MS = 60_000;
 
 function readConfirmedTheme(key: string): ThemeSettings | undefined {
   try {
@@ -31,16 +33,24 @@ function readConfirmedTheme(key: string): ThemeSettings | undefined {
   }
 }
 
-export function createAppearanceSettings(signal: AbortSignal) {
+export function createAppearanceSettings(
+  signal: AbortSignal,
+  onSettings?: (settings: ProfileSettings) => void,
+) {
   const appearance = ref<Theme>("system");
   let ownerId: string;
   let confirmedKey: string;
   let confirmed: ThemeSettings | undefined;
   let reading: Promise<ThemeSettings> | undefined;
+  let nextRefreshAt = 0;
   let attempt: ThemeWrite | undefined;
 
   function requestSignal() {
     return AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+  }
+
+  function acceptProfileSettings(settings: ProfileSettings) {
+    if (!signal.aborted) onSettings?.(settings);
   }
 
   function applyConfirmed(settings: ThemeSettings) {
@@ -55,7 +65,9 @@ export function createAppearanceSettings(signal: AbortSignal) {
   }
 
   function read() {
-    return (reading ??= getMyTheme(ownerId, requestSignal())
+    if (reading) return reading;
+    nextRefreshAt = Date.now() + REFRESH_INTERVAL_MS;
+    reading = getMyTheme(ownerId, requestSignal(), acceptProfileSettings)
       .then((settings) => {
         signal.throwIfAborted();
         applyConfirmed(settings);
@@ -63,11 +75,13 @@ export function createAppearanceSettings(signal: AbortSignal) {
       })
       .finally(() => {
         reading = undefined;
-      }));
+      });
+    return reading;
   }
 
   function refreshWhenVisible() {
-    if (!document.hidden && !signal.aborted) void read().catch(() => {});
+    if (document.hidden || signal.aborted || Date.now() < nextRefreshAt) return;
+    void read().catch(() => {});
   }
 
   function start(userId: string) {
@@ -76,7 +90,15 @@ export function createAppearanceSettings(signal: AbortSignal) {
     confirmed = readConfirmedTheme(confirmedKey);
     appearance.value = confirmed?.theme ?? "system";
     window.addEventListener("focus", refreshWhenVisible, { signal });
-    window.addEventListener("online", refreshWhenVisible, { signal });
+    window.addEventListener(
+      "online",
+      () => {
+        // После отключения сети предыдущая попытка могла завершиться ошибкой.
+        nextRefreshAt = 0;
+        refreshWhenVisible();
+      },
+      { signal },
+    );
     window.addEventListener(
       "storage",
       (event) => {
@@ -112,7 +134,12 @@ export function createAppearanceSettings(signal: AbortSignal) {
     if (attempt?.theme !== theme || attempt.etag !== current.etag)
       attempt = { theme, etag: current.etag, key: crypto.randomUUID() };
     try {
-      const saved = await updateMyTheme(ownerId, attempt, requestSignal());
+      const saved = await updateMyTheme(
+        ownerId,
+        attempt,
+        requestSignal(),
+        acceptProfileSettings,
+      );
       signal.throwIfAborted();
       applyConfirmed(saved);
     } catch (cause) {
@@ -122,5 +149,5 @@ export function createAppearanceSettings(signal: AbortSignal) {
     attempt = undefined;
   }
 
-  return { appearance, start, save };
+  return { appearance, start, save, applyConfirmed };
 }

@@ -4,9 +4,10 @@ import { ArrowRight, Check, Plus, Search, Users, X } from "@lucide/vue";
 import { ApiError, humanError, type PublicProfile } from "../api";
 import { MAX_GROUP_TITLE_LENGTH, MAX_INITIAL_MEMBERS } from "../messaging/http";
 import type { GroupOperation } from "../messaging/session";
-import { avatarUrl, memberCount, profileName } from "../messaging/presentation";
+import { memberCount, profileName } from "../messaging/presentation";
+import type { ProfileAvatarReader } from "../messaging/profileAvatars";
 import { useProfileLookup } from "../messaging/useProfileLookup";
-import { motionMilliseconds } from "../ui/motion";
+import { animateContentHeight, motionMilliseconds } from "../ui/motion";
 import { normalizeUsername, USERNAME_PATTERN } from "../username";
 import ChatAvatar from "./ChatAvatar.vue";
 import LoadingRows from "./LoadingRows.vue";
@@ -19,12 +20,11 @@ const CHAT_MODES = [
   { value: "find", label: "личный чат" },
   { value: "create", label: "группа" },
 ] as const;
-const MODE_OVERSHOOT_PX = 4;
 const props = defineProps<{
   mode: "find" | "create";
   people: PublicProfile[];
   selfId: string;
-  avatarBase?: string;
+  readProfileAvatar?: ProfileAvatarReader;
   find: (name: string, signal: AbortSignal) => Promise<PublicProfile>;
   authFailure: (cause: unknown) => boolean;
   operation?: GroupOperation;
@@ -198,23 +198,11 @@ watch(
     if (!element.contains(document.activeElement)) focusInput();
     if (reducedMotion.matches || !previousHeight) return;
 
-    const height = element.offsetHeight;
     const styles = getComputedStyle(element);
     const duration = motionMilliseconds(styles, "--chat-motion-control");
     if (!duration) return;
     const easing = styles.getPropertyValue("--chat-motion-ease").trim();
-    if (height !== previousHeight) {
-      const overshoot =
-        height + Math.sign(height - previousHeight) * MODE_OVERSHOOT_PX;
-      modeResize = element.animate(
-        [
-          { height: `${previousHeight}px`, easing },
-          { height: `${overshoot}px`, offset: 0.78, easing: "ease-in-out" },
-          { height: `${height}px` },
-        ],
-        { duration },
-      );
-    }
+    modeResize = animateContentHeight(element, previousHeight);
     modeEntrance = element.querySelector(".create-body")?.animate(
       [
         { opacity: 0.85, transform: "translateY(6px)", easing },
@@ -322,7 +310,8 @@ watch(
                 <ChatAvatar
                   :name="profileName(person)"
                   :identity="person.user_id"
-                  :src="avatarUrl(person.avatar_key, avatarBase)"
+                  :profile-avatar-key="person.avatar_key"
+                  :read-profile-avatar="readProfileAvatar"
                 />
                 <span>{{ profileName(person) }}</span
                 ><X :size="14" aria-hidden="true" />
@@ -398,7 +387,8 @@ watch(
                   <ChatAvatar
                     :name="profileName(person)"
                     :identity="person.user_id"
-                    :src="avatarUrl(person.avatar_key, avatarBase)"
+                    :profile-avatar-key="person.avatar_key"
+                    :read-profile-avatar="readProfileAvatar"
                   />
                   <span class="candidate-copy"
                     ><strong

@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
 import { UserRoundX, WifiOff } from "@lucide/vue";
 import { ApiError, type PublicProfile } from "../api";
-import { avatarUrl, profileName } from "../messaging/presentation";
+import { profileName } from "../messaging/presentation";
+import type { ProfileAvatarReader } from "../messaging/profileAvatars";
 import { useProfileLookup } from "../messaging/useProfileLookup";
 import ChatAvatar from "./ChatAvatar.vue";
 import LoadingRows from "./LoadingRows.vue";
@@ -11,7 +12,7 @@ import ProfileName from "./ProfileName.vue";
 const props = defineProps<{
   find: (username: string) => Promise<PublicProfile>;
   authFailure: (cause: unknown) => boolean;
-  avatarBase?: string;
+  readProfileAvatar?: ProfileAvatarReader;
 }>();
 const emit = defineEmits<{
   open: [profile: PublicProfile];
@@ -188,7 +189,9 @@ watch(
           <ChatAvatar
             :identity="found.user_id"
             :name="profileName(found)"
-            :src="avatarUrl(found.avatar_key, avatarBase)"
+            :profile-avatar-key="found.avatar_key"
+            :profile-user-id="found.user_id"
+            :read-profile-avatar="readProfileAvatar"
           />
           <div class="mention-identity">
             <ProfileName

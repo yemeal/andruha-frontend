@@ -16,6 +16,8 @@ const props = defineProps<{
   objectId: string;
   attachment?: Attachment;
   read: AttachmentReader;
+  keyboard?: boolean;
+  peer?: boolean;
 }>();
 const label = computed(
   () =>
@@ -55,7 +57,7 @@ onUnmounted(() => downloadRequest?.abort());
 </script>
 
 <template>
-  <div class="message-attachment">
+  <div class="message-attachment" :class="{ 'peer-file': peer }">
     <div class="message-attachment-bar">
       <File :size="20" aria-hidden="true" />
       <div class="message-attachment-info">
@@ -66,7 +68,7 @@ onUnmounted(() => downloadRequest?.abort());
       </div>
       <button
         type="button"
-        tabindex="-1"
+        :tabindex="keyboard ? 0 : -1"
         data-ui-button="icon"
         class="message-attachment-action"
         :aria-label="'скачать: ' + label"
@@ -132,5 +134,37 @@ onUnmounted(() => downloadRequest?.abort());
 .message-attachment-status {
   padding: 0 9px 6px;
   font-size: 12px;
+}
+.peer-file {
+  position: relative;
+}
+.peer-file .message-attachment-info {
+  padding-inline-end: 40px;
+}
+.peer-file .message-attachment-action {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  justify-items: end;
+  padding-inline: 12px;
+  color: var(--muted);
+  border-radius: inherit;
+}
+.peer-file .message-attachment-action svg {
+  width: 17px;
+  height: 17px;
+}
+.peer-file .message-attachment-action:hover:not(:disabled) {
+  background: var(--chat-hover);
+}
+.peer-file:has(.message-attachment-status) .message-attachment-info small {
+  visibility: hidden;
+}
+.peer-file .message-attachment-status {
+  position: absolute;
+  inset: auto 44px 5px 44px;
+  padding: 0;
+  pointer-events: none;
 }
 </style>

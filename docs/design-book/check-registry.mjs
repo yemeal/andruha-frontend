@@ -225,7 +225,37 @@ export async function check(root = sourceRoot) {
     )
       findings.push("Компонент вне реестра: " + file);
     for (const node of scanTemplate(source, file)) {
-      if (node.inTabOrder)
+      // Согласованный макет профиля требует управление с клавиатуры.
+      const profileKeyboard =
+        file.startsWith("components/profile/") ||
+        (file === "components/SegmentedControl.vue" &&
+          node.key === "input|:name=name|type=radio") ||
+        (file === "components/ChatInfoPanel.vue" &&
+          node.key ===
+            "button|@click=back|aria-label=назад|class=round peer-close|type=button") ||
+        (file === "components/SharedContent.vue" &&
+          [
+            "a|:href=item.url|class=shared-link",
+            "button|@click=fetchPage|class=chat-action|type=button",
+            "button|:aria-label=galleryLabel(-1)|@click=move(-1)|type=button",
+            "button|:aria-label=galleryLabel(1)|@click=move(1)|type=button",
+          ].includes(node.key)) ||
+        (file === "components/SharedTile.vue" &&
+          node.key ===
+            "button|:aria-label=(video ? 'открыть видео ' : 'открыть фото ') + (item.attachment?.fileName ?? '')|@click=open|class=photo-tile|type=button") ||
+        (file === "components/MessageAttachment.vue" &&
+          node.key ===
+            "button|:aria-label='скачать: ' + label|@click=download|class=message-attachment-action|type=button") ||
+        (file === "pages/Messenger.vue" &&
+          ([
+            "button|@click=openSharedLink|type=button",
+            "button|@click=openHeaderPhoto|aria-label=открыть фото или профиль собеседника|class=header-portrait|type=button",
+            "button|@click=ownProfilePane?.back()|aria-label=назад|class=round|type=button",
+          ].includes(node.key) ||
+            node.key.includes(
+              "@click=ownProfileOpen ? ownProfilePane?.enterEdit()",
+            )));
+      if (node.inTabOrder && !profileKeyboard)
         findings.push(
           "Элемент участвует в обходе по Tab: " + file + ":" + node.line,
         );

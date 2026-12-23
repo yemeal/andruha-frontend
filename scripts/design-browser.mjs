@@ -228,6 +228,8 @@ async function verifyModalMotion(page, selector, phase, interact) {
 }
 
 async function verifyThemeChange(page, mobile, reducedMotion) {
+  await page.getByRole("button", { name: "оформление", exact: true }).click();
+  await page.locator(".screen-appearance").waitFor();
   const reveal = await page.evaluateHandle(() => {
     const state = { started: false };
     function onAnimation(event) {
@@ -355,7 +357,17 @@ try {
           version: 1,
         },
         "/api/v1/profiles/batch": [],
-        "/api/v1/settings/me": { user_id: userId, theme: "system", version: 1 },
+        "/api/v1/settings/me": {
+          user_id: userId,
+          theme: "system",
+          version: 1,
+          chat_background: "auto",
+          privacy: {
+            who_can_see_avatar: "ALL",
+            who_can_see_bio: "ALL",
+            who_can_find_by_username: "ALL",
+          },
+        },
         "/api/v1/dialogues/": { items: [saved, group], nextCursor: null },
         ["/api/v1/dialogues/" + groupId]: group,
         ["/api/v1/dialogues/" + groupId + "/messages"]: {
@@ -375,17 +387,19 @@ try {
     });
     await profileButton.locator(".chat-avatar").waitFor();
     await verifyContour(page, mobile);
-    const profile = ".modal-backdrop .modal-card";
-    const profileEnter = await verifyModalMotion(page, profile, "enter", () =>
-      profileButton.click(),
-    );
+    const profile = ".profile-slot .profile-pane";
+    await profileButton.click();
+    await page.locator(profile).waitFor();
     await page
-      .locator(".chat-modal-enter-active")
+      .locator(".profile-entrance-enter-active")
       .waitFor({ state: "detached" });
     await verifyThemeChange(page, mobile, false);
-    const profileLeave = await verifyModalMotion(page, profile, "leave", () =>
-      page.keyboard.press("Escape"),
-    );
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("button", { name: "не сохранять", exact: true })
+      .click();
+    await page.locator(".screen-home").waitFor();
+    await page.locator(".sidebar-heading .heading-back button").first().click();
     await page.locator(profile).waitFor({ state: "detached" });
 
     const newChatButton = page.getByRole("button", {
@@ -397,7 +411,7 @@ try {
     const chatEnter = await verifyModalMotion(page, newChat, "enter", () =>
       newChatButton.click(),
     );
-    assert.equal(chatEnter, profileEnter);
+    assert.equal(chatEnter, "cubic-bezier(0.23, 0.65, 0.32, 1.095)");
     await page
       .locator(".chat-modal-enter-active")
       .waitFor({ state: "detached" });
@@ -412,7 +426,7 @@ try {
     const chatLeave = await verifyModalMotion(page, newChat, "leave", () =>
       dialog.getByRole("button", { name: "закрыть", exact: true }).click(),
     );
-    assert.equal(chatLeave, profileLeave);
+    assert.equal(chatLeave, "cubic-bezier(0.68, -0.095, 0.77, 0.35)");
     await page.locator(newChat).waitFor({ state: "detached" });
 
     await page.emulateMedia({ reducedMotion: "reduce" });

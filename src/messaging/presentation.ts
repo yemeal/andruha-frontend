@@ -31,6 +31,15 @@ export function avatarTone(identity: string) {
   return avatarTones[hash % avatarTones.length];
 }
 
+export const avatarToneColors = {
+  iris: { ink: "#45479a", fill: "#e2e1ff" },
+  mint: { ink: "#286650", fill: "#d6eee1" },
+  apricot: { ink: "#914b2d", fill: "#f9deca" },
+  rose: { ink: "#873e60", fill: "#f5dce6" },
+  sky: { ink: "#355e86", fill: "#d9e9f7" },
+  lilac: { ink: "#714489", fill: "#eadcf3" },
+} as const;
+
 export function profileName(person?: PublicProfile | null, id?: string) {
   return (
     person?.display_name ||
