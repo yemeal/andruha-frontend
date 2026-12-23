@@ -58,6 +58,7 @@ import {
 } from "../api";
 import { createAppearanceSettings } from "../appearance";
 import { parseUsername } from "../username";
+import { createMentionProfiles } from "../messaging/mentionProfiles";
 import { motionMilliseconds } from "../ui/motion";
 import { submitOnEnter } from "../ui/submitOnEnter";
 import { backSwipe, mobileLayout, useMobileBack } from "../ui/mobileNavigation";
@@ -87,6 +88,7 @@ import AttachmentPicker from "../components/AttachmentPicker.vue";
 import ActionMenu, { type ActionMenuItem } from "../components/ActionMenu.vue";
 import ChatInfoPanel from "../components/ChatInfoPanel.vue";
 import MessageText from "../components/MessageText.vue";
+import MentionPreview from "../components/MentionPreview.vue";
 import ChatAvatar from "../components/ChatAvatar.vue";
 import LoadingRows from "../components/LoadingRows.vue";
 import ConversationHistoryList from "../components/ConversationHistoryList.vue";
@@ -192,6 +194,7 @@ const profileLoading = ref(true);
 const sessionLoading = ref(true);
 const sessionError = ref("");
 const screen = new AbortController();
+const mentionProfiles = createMentionProfiles(screen.signal);
 const touchPointer = window.matchMedia("(pointer: coarse)");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -572,6 +575,7 @@ const hasComposerContent = computed(
     !!editing.value?.message.attachmentIds.length,
 );
 const messageMenu = ref<InstanceType<typeof ActionMenu>>();
+const mentionPreview = ref<InstanceType<typeof MentionPreview>>();
 const menuMessage = ref<ConfirmedMessage>();
 const copyError = ref(false);
 let messageMenuTrigger: HTMLElement | undefined;
@@ -1194,15 +1198,18 @@ function closeChatMenu(restoreFocus = false) {
   if (restoreFocus) chatMenuTrigger?.focus({ preventScroll: true });
 }
 
-function showChatPlaceholder() {
+function showChatNotice(text: string) {
   closeChatMenu(true);
   window.clearTimeout(chatNoticeTimer);
-  chatNotice.value = PLACEHOLDER_NOTICE;
+  chatNotice.value = text;
   chatNoticeKey.value++;
   chatNoticeTimer = window.setTimeout(() => {
     chatNotice.value = "";
     chatNoticeTimer = undefined;
   }, CHAT_NOTICE_MS);
+}
+function showChatPlaceholder() {
+  showChatNotice(PLACEHOLDER_NOTICE);
 }
 
 function openChatInNewTab(chat: Chat) {
@@ -1280,6 +1287,7 @@ function openMessageMenu(
   const menu = messageMenu.value;
   const popup = menu?.element;
   if (!menu || !popup) return;
+  mentionPreview.value?.close();
   closeChatMenu();
   messageMenuTrigger = trigger;
   menuMessage.value = message;
@@ -1594,6 +1602,7 @@ function onHistoryScroll(event: Event) {
   if (restoredHistory && restoredHistory === viewport.dataset.dialogId)
     updateHistoryScroll(viewport);
   cancelMessageHold();
+  mentionPreview.value?.close();
   if (menuMessage.value) closeMessageMenu();
   scheduleVisibleRead();
 }
@@ -2635,18 +2644,47 @@ onUnmounted(() => {
   cancelChatHold();
   messaging.stop();
 });
-async function openLive(peerId: string) {
-  if (liveOpenBusy.value || openRetryAt.value > Date.now()) return;
+async function openDirectChat(peerId: string) {
+  if (liveOpenBusy.value || openRetryAt.value > Date.now()) return false;
   liveOpenBusy.value = true;
   liveOpenError.value = "";
   try {
-    if (await messaging.openDirect(peerId)) closeModal();
+    if (!(await messaging.openDirect(peerId))) return false;
+    closeModal();
+    return true;
   } catch (cause) {
     liveOpenError.value = messagesError(cause);
     openRetryAt.value = cause instanceof ApiError ? cause.retryAt : 0;
+    return false;
   } finally {
     liveOpenBusy.value = false;
   }
+}
+async function openLive(peerId: string) {
+  await openDirectChat(peerId);
+}
+async function openMentionProfile(profile: PublicProfile) {
+  if (profile.user_id === user.value?.id) {
+    showChatNotice("это твой профиль.");
+    return;
+  }
+  messaging.rememberProfile(profile);
+  if (await openDirectChat(profile.user_id)) {
+    mentionPreview.value?.close();
+    return;
+  }
+  if (liveOpenError.value) showChatNotice(liveOpenError.value);
+}
+async function openMention(username: string) {
+  try {
+    await openMentionProfile(await mentionProfiles.find(username));
+  } catch (cause) {
+    // Ошибку поиска показывает карточка упоминания.
+    messaging.authFailure(cause);
+  }
+}
+function handleMention(event: MouseEvent | FocusEvent, username: string) {
+  if (mentionPreview.value?.handle(event, username)) void openMention(username);
 }
 
 async function runCreate(action?: GroupAction) {
@@ -2687,6 +2725,8 @@ async function save() {
         { display_name: displayName, username: username || undefined, bio },
         screen.signal,
       );
+      mentionProfiles.forget(current.username);
+      mentionProfiles.forget(profile.value.username);
     }
     if (nextTheme !== undefined) await appearanceSettings.save(nextTheme);
   } catch (cause) {
@@ -3296,11 +3336,13 @@ function retry() {
                   <div class="message-body">
                     <MessageText
                       v-if="
-                        message.text && /https?:\/\/|www\./i.test(message.text)
+                        message.text &&
+                        /@|https?:\/\/|www\./i.test(message.text)
                       "
                       :text="message.text"
                       :message="message.confirmed"
                       :preview="messaging.linkPreview"
+                      @mention="handleMention"
                     />
                     <span v-else-if="message.text" class="message-text">{{
                       message.text
@@ -3607,6 +3649,15 @@ function retry() {
         </div>
       </div>
     </section>
+    <MentionPreview
+      v-if="activeId && !leavingChat"
+      :key="activeId"
+      ref="mentionPreview"
+      :find="mentionProfiles.find"
+      :auth-failure="messaging.authFailure"
+      :avatar-base="avatarBase"
+      @open="openMentionProfile"
+    />
     <UploadConfirmation
       v-if="attachmentDraft"
       :uploads="attachmentDraft.uploads"

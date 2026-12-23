@@ -1086,6 +1086,29 @@ dialog::backdrop {
   padding: 8px 14px;
   cursor: pointer;
 }
+#mention-example {
+  --chat-motion-fast: 120ms;
+  --chat-motion-history: 180ms;
+  --chat-motion-panel: 290ms;
+  --chat-motion-panel-spring: cubic-bezier(0.23, 0.65, 0.32, 1.095);
+  --chat-bubble-radius: 20px;
+  padding: 162px 18px 24px;
+  border-radius: 28px;
+  background:
+    linear-gradient(color-mix(in srgb, var(--paper) 78%, transparent) 0 100%),
+    var(--texture) center / cover,
+    var(--paper);
+}
+#mention-example .message-bubble {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+#mention-example .chat-glass {
+  background: var(--chat-glass-sheen), color-mix(in srgb, var(--surface) 80%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: var(--chat-glass-lens), var(--chat-glass-shadow);
+}
 .typing-preview {
   display: flex;
   flex-direction: column;

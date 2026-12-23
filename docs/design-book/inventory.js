@@ -1,5 +1,7 @@
 // Опись на ed65a41. Строки привязаны к этому снимку, ключи проверяются независимо от номеров.
 const inventory = [
+  ["components/MentionPreview.vue",181,"button","упоминание","открыть личный чат по упоминанию","#mentions","button|:aria-label='открыть личный чат с ' + profileName(found)|@click=emit('open', found)|class=mention-header mention-open|type=button"],
+  ["components/MessageText.vue",173,"button","упоминание","показать профиль по нику","#mentions","button|@click=emit('mention', $event, part.mention)|class=message-mention|type=button"],
   ["components/MessageText.vue",157,"a","ссылка","открыть адрес из сообщения","bubbles","a|:href=part.url.href|@click=|class=message-link"],
   ["components/MessageText.vue",169,"span","карточка","карточка публикации","bubbles","span|@click=|class=publication"],
   ["components/MessageText.vue",177,"a","ссылка","открыть публикацию из предпросмотра","bubbles","a|:href=target.url.href|class=publication-copy"],
@@ -139,12 +141,13 @@ const inventory = [
   ["components/ChatInfoPanel.vue",687,"button","кнопка","убрать фото группы","group-settings","button|@click=askConfirmation({ type: 'avatar', objectId: null })|class=info-action danger|type=button",true]
 ];
 const componentUses = [
+  ["MentionPreview",[["pages/Messenger.vue",3622]]],
   ["SharedTile",[["components/SharedContent.vue",292]]],
   ["MessageText",[["pages/Messenger.vue",2845]]],
   ["SharedContent",[["components/ChatInfoPanel.vue",452],["components/ChatInfoPanel.vue",632]]],
   ["AttachmentPicker",[["pages/Messenger.vue",3209]]],
   ["ActionMenu",[["components/AttachmentPicker.vue",146],["pages/Messenger.vue",3317]]],
-  ["ChatAvatar",[["pages/Messenger.vue",2040],["pages/Messenger.vue",2172],["pages/Messenger.vue",2269],["pages/Messenger.vue",2408],["pages/Messenger.vue",2782],["pages/Messenger.vue",2948],["components/ChatInfoPanel.vue",370],["components/ChatInfoPanel.vue",428],["components/ChatInfoPanel.vue",476],["components/NewChatDialog.vue",273],["components/NewChatDialog.vue",317],["components/NewChatDialog.vue",385],["components/ProfileLookup.vue",59],["components/TypingBubble.vue",17]]],
+  ["ChatAvatar",[["components/MentionPreview.vue",175],["pages/Messenger.vue",2040],["pages/Messenger.vue",2172],["pages/Messenger.vue",2269],["pages/Messenger.vue",2408],["pages/Messenger.vue",2782],["pages/Messenger.vue",2948],["components/ChatInfoPanel.vue",370],["components/ChatInfoPanel.vue",428],["components/ChatInfoPanel.vue",476],["components/NewChatDialog.vue",273],["components/NewChatDialog.vue",317],["components/NewChatDialog.vue",385],["components/ProfileLookup.vue",59],["components/TypingBubble.vue",17]]],
   ["ChatInfoPanel",[["pages/Messenger.vue",2733]]],
   ["ConversationHistoryList",[["pages/Messenger.vue",2523]]],
   ["DialogueSwipeGame",[["pages/Landing.vue",659]]],
@@ -155,11 +158,11 @@ const componentUses = [
   ["VideoPlayer",[["components/MediaViewer.vue",300]]],
   ["MessageAttachment",[["pages/Messenger.vue",2813]]],
   ["NewChatDialog",[["pages/Messenger.vue",2765]]],
-  ["LoadingRows",[["pages/Messenger.vue",2394],["pages/Messenger.vue",3227],["components/NewChatDialog.vue",371],["components/ProfileLookup.vue",60],["components/SavedSearchDialog.vue",157],["components/SavedSearchDialog.vue",170]]],
+  ["LoadingRows",[["components/MentionPreview.vue",172],["pages/Messenger.vue",2394],["pages/Messenger.vue",3227],["components/NewChatDialog.vue",371],["components/ProfileLookup.vue",60],["components/SavedSearchDialog.vue",157],["components/SavedSearchDialog.vue",170]]],
   ["PresenceLabel",[["pages/Messenger.vue",2611],["components/ChatInfoPanel.vue",522],["components/ChatInfoPanel.vue",578]]],
   ["ProfileLookup",[["components/ChatInfoPanel.vue",484]]],
   ["ProfileSetup",[["pages/Auth.vue",112]]],
-  ["ProfileName",[["pages/Messenger.vue",2122],["pages/Messenger.vue",2190],["pages/Messenger.vue",2815],["components/ChatInfoPanel.vue",385],["components/ChatInfoPanel.vue",420],["components/NewChatDialog.vue",393],["components/ProfileLookup.vue",67]]],
+  ["ProfileName",[["components/MentionPreview.vue",181],["pages/Messenger.vue",2122],["pages/Messenger.vue",2190],["pages/Messenger.vue",2815],["components/ChatInfoPanel.vue",385],["components/ChatInfoPanel.vue",420],["components/NewChatDialog.vue",393],["components/ProfileLookup.vue",67]]],
   ["SavedSearchDialog",[["pages/Messenger.vue",2751]]],
   ["SegmentedControl",[["pages/Messenger.vue",3210],["components/NewChatDialog.vue",255],["components/UploadConfirmation.vue",293]]],
   ["UploadProgress",[["pages/Messenger.vue",2632]]],
