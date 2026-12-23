@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { Minus, Plus, RotateCcw } from "@lucide/vue";
 import SegmentedControl from "../SegmentedControl.vue";
-import type { BannerCrop } from "../../messaging/media";
+import { profileCropFile, type BannerCrop } from "../../messaging/media";
 import type { PublicProfile } from "../../api";
 import type {
   ProfileAvatarReader,
@@ -179,16 +179,11 @@ function commit() {
   if (!ready.value) return;
   const crop = currentCrop();
   canvas.value?.toBlob(
-    (blob) =>
-      blob
-        ? emit(
-            "ready",
-            new File([blob], props.banner ? "banner.webp" : "avatar.webp", {
-              type: "image/webp",
-            }),
-            crop,
-          )
-        : emit("error"),
+    (blob) => {
+      const file = profileCropFile(blob, props.banner);
+      if (file) emit("ready", file, crop);
+      else emit("error");
+    },
     "image/webp",
     0.94,
   );

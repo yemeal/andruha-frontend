@@ -205,9 +205,39 @@ try {
       activeSocket = ws;
       if (!suppressReady) journalSocket(ws);
     });
-    await context.route("**/profile-test-upload/**", (route) =>
-      route.fulfill({ status: 200 }),
-    );
+    // Simulate browsers that encode PNG when WebP canvas export is requested.
+    if (mobile) {
+      await context.addInitScript(() => {
+        const original = HTMLCanvasElement.prototype.toBlob;
+        HTMLCanvasElement.prototype.toBlob = function (
+          callback,
+          type,
+          quality,
+        ) {
+          return original.call(
+            this,
+            callback,
+            type === "image/webp" ? "image/png" : type,
+            quality,
+          );
+        };
+      });
+    }
+    const uploadTypes = new Map();
+    await context.route("**/profile-test-upload/**", (route) => {
+      const request = route.request();
+      const objectId = new URL(request.url()).pathname.split("/").at(-1);
+      const mediaType = uploadTypes.get(objectId);
+      const bytes = request.postDataBuffer();
+      assert.ok(bytes);
+      assert.equal(request.headers()["content-type"], mediaType);
+      if (mediaType === "image/png")
+        assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+      else if (mediaType === "image/webp")
+        assert.equal(bytes.subarray(8, 12).toString("ascii"), "WEBP");
+      else assert.fail(`unexpected avatar format: ${mediaType}`);
+      return route.fulfill({ status: 200 });
+    });
     await context.route("**/api/**", (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
@@ -216,6 +246,8 @@ try {
         assert.equal(payload.purpose, "avatar");
         const objectId = `01941000-0000-7000-8000-00000000000${uploads.length + 7}`;
         uploads.push(objectId);
+        uploadTypes.set(objectId, payload.mediaType);
+        if (mobile) assert.equal(payload.mediaType, "image/png");
         return route.fulfill({
           json: {
             objectId,
@@ -236,7 +268,7 @@ try {
           json: {
             objectId,
             status: "ready",
-            mediaType: "image/webp",
+            mediaType: uploadTypes.get(objectId),
             sizeBytes: 123,
           },
         });
