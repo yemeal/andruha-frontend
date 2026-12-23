@@ -179,16 +179,27 @@ function commit() {
   if (!ready.value) return;
   const crop = currentCrop();
   canvas.value?.toBlob(
-    (blob) =>
-      blob
-        ? emit(
-            "ready",
-            new File([blob], props.banner ? "banner.webp" : "avatar.webp", {
-              type: "image/webp",
-            }),
-            crop,
-          )
-        : emit("error"),
+    (blob) => {
+      const extension =
+        blob?.type === "image/webp"
+          ? "webp"
+          : blob?.type === "image/png"
+            ? "png"
+            : blob?.type === "image/jpeg"
+              ? "jpg"
+              : undefined;
+      if (!blob || !extension) {
+        emit("error");
+        return;
+      }
+      emit(
+        "ready",
+        new File([blob], `${props.banner ? "banner" : "avatar"}.${extension}`, {
+          type: blob.type,
+        }),
+        crop,
+      );
+    },
     "image/webp",
     0.94,
   );
