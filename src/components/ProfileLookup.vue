@@ -2,7 +2,8 @@
 import { ref, useId, watch } from "vue";
 import { Search } from "@lucide/vue";
 import { humanError, type PublicProfile } from "../api";
-import { avatarUrl, profileName } from "../messaging/presentation";
+import { profileName } from "../messaging/presentation";
+import type { ProfileAvatarReader } from "../messaging/profileAvatars";
 import { useProfileLookup } from "../messaging/useProfileLookup";
 import ChatAvatar from "./ChatAvatar.vue";
 import LoadingRows from "./LoadingRows.vue";
@@ -15,7 +16,7 @@ const props = defineProps<{
   selfId: string;
   excluded?: readonly string[];
   disabled: boolean;
-  avatarBase?: string;
+  readProfileAvatar?: ProfileAvatarReader;
 }>();
 const emit = defineEmits<{
   select: [person: PublicProfile];
@@ -66,7 +67,8 @@ async function lookup() {
       <ChatAvatar
         :name="profileName(found)"
         :identity="found.user_id"
-        :src="avatarUrl(found.avatar_key, avatarBase)"
+        :profile-avatar-key="found.avatar_key"
+        :read-profile-avatar="readProfileAvatar"
       />
       <div>
         <strong

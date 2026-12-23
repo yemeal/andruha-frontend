@@ -1,3 +1,5 @@
+import type { BannerCrop } from "./messaging/media";
+
 export type CurrentUser = {
   id: string;
   email: string;
@@ -11,12 +13,66 @@ export type PublicProfile = {
   bio: string | null;
   avatar_key: string | null;
   is_verified: boolean;
+  birthday?: Birthday | null;
+  banner?: Banner | null;
 };
 export type Profile = PublicProfile & {
   status: "ACTIVE" | "DISABLED" | "BLOCKED";
   created_at: string;
   updated_at: string | null;
   version: number;
+  birthday_visibility?: BirthdayVisibility;
+  banner_visibility?: PrivacyScope;
+  avatar_source_key?: string | null;
+  avatar_crop?: BannerCrop | null;
+  banner_source_key?: string | null;
+  banner_crop?: BannerCrop | null;
+};
+export type Birthday = { day: number; month: number; year?: number };
+export type BirthdayVisibility = "PARTIAL" | "ALL" | "NOBODY";
+export type PrivacyScope = "ALL" | "NOBODY";
+export type ColorBackground = { kind: "color"; color: string };
+export type GradientBackground = {
+  kind: "gradient";
+  colors: string[];
+  format: "linear" | "radial" | "corners";
+  angle: number;
+};
+export type Background = ColorBackground | GradientBackground;
+export type Banner =
+  | Background
+  | { kind: "collection"; key: string }
+  | { kind: "file"; object_id: string; poster_id?: string | null };
+export type Wallpaper = "auto" | "light" | "dark";
+export type ProfilePrivacy = {
+  who_can_see_avatar: PrivacyScope;
+  who_can_see_bio: PrivacyScope;
+  who_can_find_by_username: PrivacyScope;
+};
+export type ProfileSettings = {
+  user_id: string;
+  theme: Theme;
+  privacy: ProfilePrivacy;
+  chat_background?: Wallpaper;
+  qr_background?: Background | null;
+  version: number;
+};
+export type ProfileChange = {
+  display_name?: string;
+  username?: string;
+  bio?: string | null;
+  birthday?: Birthday | null;
+  birthday_visibility?: BirthdayVisibility;
+  banner?: Banner | null;
+  banner_source_key?: string | null;
+  banner_crop?: BannerCrop | null;
+  banner_visibility?: PrivacyScope;
+};
+export type SettingsChange = {
+  theme?: Theme;
+  privacy?: Partial<ProfilePrivacy>;
+  chat_background?: Wallpaper;
+  qr_background?: Background;
 };
 export type Theme = "system" | "light" | "dark";
 export type ThemeSettings = { theme: Theme; etag: string; version: number };
@@ -167,15 +223,78 @@ export async function getMyProfile(signal?: AbortSignal): Promise<Profile> {
   return response.json();
 }
 
+export async function updateMyAvatar(
+  version: number,
+  objectId: string | null,
+  key: string,
+  signal?: AbortSignal,
+  sourceObjectId?: string,
+  crop?: BannerCrop,
+): Promise<Profile> {
+  const response = await authenticated("/api/v1/profiles/me/avatar", {
+    method: objectId ? "PUT" : "DELETE",
+    signal,
+    headers: { "If-Match": `"${version}"`, "Idempotency-Key": key },
+    ...(objectId
+      ? { body: JSON.stringify({ objectId, sourceObjectId, crop }) }
+      : {}),
+  });
+  return response.json();
+}
+
+export async function getAvatarSource(
+  signal: AbortSignal,
+): Promise<{ url: string; expiresAt: string }> {
+  return (
+    await authenticated("/api/v1/profiles/me/avatar/source/download", {
+      signal,
+      cache: "no-store",
+    })
+  ).json();
+}
+
+export async function getBannerSource(signal: AbortSignal) {
+  return (
+    await authenticated("/api/v1/profiles/me/banner/source/download", {
+      signal,
+      cache: "no-store",
+    })
+  ).json() as Promise<{ url: string; expiresAt: string }>;
+}
+
+export async function getBannerDownload(
+  userId: string,
+  objectId: string,
+  poster: boolean,
+  signal: AbortSignal,
+): Promise<{ url: string; expiresAt: string }> {
+  const query = new URLSearchParams({ objectId, poster: String(poster) });
+  return (
+    await authenticated(
+      `/api/v1/profiles/${encodeURIComponent(userId)}/banner/download?${query}`,
+      { signal, cache: "no-store" },
+    )
+  ).json();
+}
+
+export async function getAvatarDownload(
+  userId: string,
+  objectId: string,
+  signal: AbortSignal,
+): Promise<{ url: string; expiresAt: string }> {
+  const response = await authenticated(
+    `/api/v1/profiles/${encodeURIComponent(userId)}/avatar/download?objectId=${encodeURIComponent(objectId)}`,
+    { signal, cache: "no-store" },
+  );
+  return response.json();
+}
+
 async function readThemeSettings(
   response: Response,
   ownerId: string,
+  onSettings?: (settings: ProfileSettings) => void,
 ): Promise<ThemeSettings> {
-  const data = (await response.json()) as {
-    user_id?: unknown;
-    theme?: unknown;
-    version?: unknown;
-  } | null;
+  const data = (await response.json()) as Partial<ProfileSettings> | null;
   if (data?.user_id !== ownerId) {
     throw new ApiError(
       403,
@@ -198,6 +317,7 @@ async function readThemeSettings(
       "Invalid theme settings",
     );
   }
+  if (data.privacy) onSettings?.(data as ProfileSettings);
   return {
     theme: data.theme,
     version: data.version,
@@ -205,18 +325,23 @@ async function readThemeSettings(
   };
 }
 
-export async function getMyTheme(ownerId: string, signal: AbortSignal) {
+export async function getMyTheme(
+  ownerId: string,
+  signal: AbortSignal,
+  onSettings?: (settings: ProfileSettings) => void,
+) {
   const response = await authenticated(ownSettingsPath, {
     signal,
     cache: "no-store",
   });
-  return readThemeSettings(response, ownerId);
+  return readThemeSettings(response, ownerId, onSettings);
 }
 
 export async function updateMyTheme(
   ownerId: string,
   change: { theme: Theme; etag: string; key: string },
   signal: AbortSignal,
+  onSettings?: (settings: ProfileSettings) => void,
 ) {
   const response = await authenticated(ownSettingsPath, {
     method: "PATCH",
@@ -224,24 +349,79 @@ export async function updateMyTheme(
     headers: { "If-Match": change.etag, "Idempotency-Key": change.key },
     body: JSON.stringify({ theme: change.theme }),
   });
-  return readThemeSettings(response, ownerId);
+  return readThemeSettings(response, ownerId, onSettings);
 }
 
 export async function updateMyProfile(
   profile: Profile,
-  data: { display_name?: string; username?: string; bio?: string | null },
+  data: ProfileChange,
   signal?: AbortSignal,
+  key: string = crypto.randomUUID(),
 ): Promise<Profile> {
   const response = await authenticated("/api/v1/profiles/me", {
     method: "PATCH",
     signal,
     headers: {
       "If-Match": `"${profile.version}"`,
-      "Idempotency-Key": crypto.randomUUID(),
+      "Idempotency-Key": key,
     },
     body: JSON.stringify(data),
   });
   return response.json();
+}
+
+export async function getProfileSettings(
+  signal: AbortSignal,
+): Promise<ProfileSettings> {
+  const response = await authenticated(ownSettingsPath, {
+    signal,
+    cache: "no-store",
+  });
+  return response.json();
+}
+
+export async function updateProfileSettings(
+  settings: ProfileSettings,
+  data: SettingsChange,
+  key: string,
+  signal: AbortSignal,
+): Promise<ProfileSettings> {
+  const response = await authenticated(ownSettingsPath, {
+    method: "PATCH",
+    signal,
+    headers: { "If-Match": `"${settings.version}"`, "Idempotency-Key": key },
+    body: JSON.stringify(data),
+  });
+  return response.json();
+}
+
+export async function getShareLink(signal: AbortSignal): Promise<string> {
+  const response = await authenticated("/api/v1/profiles/me/share-link", {
+    signal,
+    cache: "no-store",
+  });
+  const { username, v } = (await response.json()) as {
+    username: string;
+    v: string;
+  };
+  const link = new URL("/app", window.location.origin);
+  link.searchParams.set("to", username);
+  link.searchParams.set("v", v);
+  return link.href;
+}
+
+export async function resolveShareLink(
+  username: string,
+  version: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const query = new URLSearchParams({ username, v: version });
+  const response = await authenticated(
+    `/api/v1/profiles/resolve-share-link?${query}`,
+    { signal, cache: "no-store" },
+  );
+  const { userId } = (await response.json()) as { userId: string };
+  return userId;
 }
 
 export async function findProfile(

@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
+import {
+  onBeforeRouteLeave,
+  RouterLink,
+  useRoute,
+  useRouter,
+} from "vue-router";
 import { ArrowLeft } from "@lucide/vue";
 import { getCurrentUser, humanError, login, register } from "../api";
 import ProfileSetup from "../components/ProfileSetup.vue";
@@ -8,6 +13,15 @@ import { backSwipe, mobileLayout } from "../ui/mobileNavigation";
 
 const props = defineProps<{ kind: "login" | "register" }>();
 const router = useRouter();
+const route = useRoute();
+const returnQuery = computed(() =>
+  typeof route.query.to === "string" && typeof route.query.v === "string"
+    ? { to: route.query.to, v: route.query.v }
+    : {},
+);
+function enterApp() {
+  return router.replace({ path: "/app", query: returnQuery.value });
+}
 const isRegister = computed(() => props.kind === "register");
 const email = ref("");
 const password = ref("");
@@ -84,7 +98,7 @@ async function submit() {
       setupUserId.value = registeredId;
       return;
     }
-    await router.replace("/app");
+    await enterApp();
   } catch (cause) {
     error.value = humanError(cause);
   } finally {
@@ -122,7 +136,7 @@ async function submit() {
       <ProfileSetup
         v-if="setupUserId"
         :user-id="setupUserId"
-        @done="router.replace('/app')"
+        @done="enterApp"
       />
       <div v-else class="auth-card">
         <h1>{{ isRegister ? "регистрация" : "вход" }}</h1>
@@ -196,7 +210,10 @@ async function submit() {
           <RouterLink
             tabindex="-1"
             :replace="mobileLayout.matches"
-            :to="isRegister ? '/login' : '/register'"
+            :to="{
+              path: isRegister ? '/login' : '/register',
+              query: returnQuery,
+            }"
             >{{ isRegister ? "войти" : "создать аккаунт" }}</RouterLink
           >
         </p>

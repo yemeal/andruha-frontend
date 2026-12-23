@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import ChatAvatar from "./ChatAvatar.vue";
+import type { ProfileAvatarReader } from "../messaging/profileAvatars";
 
 defineProps<{
   active: boolean;
-  authors?: { id: string; name: string; avatar?: string }[];
+  authors?: { id: string; name: string; avatarKey?: string | null }[];
+  readProfileAvatar?: ProfileAvatarReader;
 }>();
 </script>
 
@@ -20,7 +22,8 @@ defineProps<{
           class="typing-avatar"
           :identity="author.id"
           :name="author.name"
-          :src="author.avatar"
+          :profile-avatar-key="author.avatarKey"
+          :read-profile-avatar="readProfileAvatar"
           :title="author.name"
         />
       </TransitionGroup>

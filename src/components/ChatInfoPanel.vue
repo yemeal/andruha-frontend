@@ -34,7 +34,6 @@ import PresenceLabel from "./PresenceLabel.vue";
 import SharedContent from "./SharedContent.vue";
 import {
   avatarTone,
-  avatarUrl,
   memberCount,
   profileName,
 } from "../messaging/presentation";
@@ -42,6 +41,7 @@ import ChatAvatar from "./ChatAvatar.vue";
 import ProfileName from "./ProfileName.vue";
 import ProfileLookup from "./ProfileLookup.vue";
 import UploadConfirmation from "./UploadConfirmation.vue";
+import ProfileCard from "./profile/ProfileCard.vue";
 
 const CONFIRMATION_COPY = {
   transfer: { title: "передать владение?", action: "передать владение" },
@@ -58,12 +58,14 @@ const props = defineProps<{
   messaging: ReturnType<typeof createMessagingSession>;
   find: (name: string, signal: AbortSignal) => Promise<PublicProfile>;
   read: (id: string, signal: AbortSignal) => Promise<PublicProfile>;
-  avatarBase?: string;
   openChat: (id: string) => Promise<void>;
   openError: string;
   opening: boolean;
 }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{
+  close: [];
+  notice: [message: string, kind: "info" | "error"];
+}>();
 type Page = "group" | "person" | "edit" | "invite" | "transfer";
 const {
   groups,
@@ -101,6 +103,14 @@ const portraitProfile = computed(
 const reading = ref(false);
 const readError = ref("");
 const readAttempt = ref(0);
+async function copyProfile(value: string, notice: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    emit("notice", notice, "info");
+  } catch {
+    emit("notice", "не удалось скопировать", "error");
+  }
+}
 const nameInput = ref("");
 const normalized = computed(() => nameInput.value.normalize("NFC").trim());
 const tooLong = computed(
@@ -385,10 +395,23 @@ function confirmGroupAction() {
   <aside
     ref="pane"
     class="info-pane chat-glass"
+    :class="{ 'profile-pane peer-pane': page === 'person' }"
     tabindex="-1"
     :aria-label="heading"
   >
-    <header class="info-toolbar">
+    <header v-if="page === 'person'" class="panel-top sidebar-title">
+      <button
+        data-ui-button="icon"
+        type="button"
+        class="round peer-close"
+        aria-label="назад"
+        @click="back"
+      >
+        <X class="peer-cross" /><ArrowLeft class="peer-back" />
+      </button>
+      <h1>{{ heading }}</h1>
+    </header>
+    <header v-else class="info-toolbar">
       <button
         tabindex="-1"
         data-ui-button="icon"
@@ -432,7 +455,12 @@ function confirmGroupAction() {
         повторить действие
       </button>
     </div>
-    <div :key="page" ref="body" class="info-scroll">
+    <div
+      :key="page"
+      ref="body"
+      class="info-scroll"
+      :class="{ 'peer-scroll': page === 'person' }"
+    >
       <template v-if="page === 'group' && groupChat">
         <div :class="['group-portrait', 'tone-' + avatarTone(dialog.dialogId)]">
           <div class="group-cover" aria-hidden="true">
@@ -513,7 +541,8 @@ function confirmGroupAction() {
                   v-else
                   :name="label(id)"
                   :identity="id"
-                  :src="avatarUrl(person(id)?.avatar_key, avatarBase)"
+                  :profile-avatar-key="person(id)?.avatar_key"
+                  :read-profile-avatar="messaging.profileAvatarBlob"
                 />
                 <span class="member-copy">
                   <strong
@@ -563,7 +592,25 @@ function confirmGroupAction() {
         </div>
       </template>
       <template v-else-if="page === 'person' && currentPerson">
-        <div class="person-portrait">
+        <ProfileCard
+          v-if="portraitProfile && !readError"
+          :profile="portraitProfile"
+          :read-avatar="messaging.profileAvatarBlob"
+          :read-banner="messaging.profileBannerBlob"
+          allow-media-viewer
+          @copy="copyProfile"
+        >
+          <template v-if="dialog.kind === 'DIRECT'" #status>
+            <p class="peer-status">
+              <PresenceLabel
+                :activity="presenceActivities.get(currentPerson)"
+                :pending="presencePending"
+                :now="presenceClock"
+              />
+            </p>
+          </template>
+        </ProfileCard>
+        <div v-else-if="!readError" class="person-portrait">
           <span
             v-if="reading && !portraitProfile"
             class="ui-skeleton avatar-skeleton"
@@ -573,7 +620,8 @@ function confirmGroupAction() {
             v-else
             :name="profileName(portraitProfile, currentPerson)"
             :identity="currentPerson"
-            :src="avatarUrl(portraitProfile?.avatar_key, avatarBase)"
+            :profile-avatar-key="portraitProfile?.avatar_key"
+            :read-profile-avatar="messaging.profileAvatarBlob"
           />
           <h3>
             <span
@@ -615,10 +663,6 @@ function confirmGroupAction() {
               повторить
             </button>
           </div>
-          <section v-if="selectedProfile?.bio" class="person-bio">
-            <h4>о себе</h4>
-            <p>{{ selectedProfile.bio }}</p>
-          </section>
           <button
             tabindex="-1"
             data-ui-button="primary"
@@ -635,6 +679,8 @@ function confirmGroupAction() {
         </div>
         <SharedContent
           v-if="dialog.kind === 'DIRECT'"
+          class="peer-shared"
+          peer
           :dialog-id="dialog.dialogId"
           :messaging="messaging"
           :viewport="body"
@@ -677,7 +723,7 @@ function confirmGroupAction() {
           :self-id="selfId"
           :excluded="memberIds"
           :disabled="locked || memberIds.length > MAX_INITIAL_MEMBERS"
-          :avatar-base="avatarBase"
+          :read-profile-avatar="messaging.profileAvatarBlob"
           @found="messaging.rememberProfile"
           @select="add"
         />
@@ -741,7 +787,7 @@ function confirmGroupAction() {
             tabindex="-1"
             data-ui-button="danger"
             type="button"
-            class="info-action danger"
+            class="info-action"
             :disabled="locked"
             @click="askConfirmation({ type: 'avatar', objectId: null })"
           >
@@ -891,6 +937,37 @@ function confirmGroupAction() {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-bottom: 24px;
+}
+.peer-pane .peer-scroll {
+  padding: 0 var(--gutter) max(var(--gutter), env(safe-area-inset-bottom));
+  scroll-padding-top: 64px;
+  overflow-anchor: none;
+  scrollbar-width: none;
+}
+.peer-scroll :deep(.profile-card) {
+  margin-bottom: var(--gutter);
+}
+.peer-scroll :deep(.peer-shared) {
+  margin: 0 0 var(--gutter);
+}
+.peer-scroll :deep(.shared-menu) {
+  padding: 0 0 var(--gutter);
+}
+.peer-pane .peer-back {
+  display: none;
+}
+@media (max-width: 780px) {
+  .peer-pane .peer-back {
+    display: block;
+  }
+  .peer-pane .peer-cross {
+    display: none;
+  }
+  .messenger .peer-pane {
+    background-color: var(--chat-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 .group-portrait {
   margin: 14px 16px 0;

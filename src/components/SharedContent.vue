@@ -9,7 +9,14 @@ import {
   watch,
 } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
-import { ArrowUpRight, Files, Images, Link2 } from "@lucide/vue";
+import {
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Files,
+  Images,
+  Link2,
+} from "@lucide/vue";
 import { ApiError } from "../api";
 import type {
   SharedItem,
@@ -18,14 +25,24 @@ import type {
 } from "../messaging/http";
 import type { createMessagingSession } from "../messaging/session";
 import { messageItems, webAddress } from "../messaging/links";
+import { microPreviewUrl } from "../messaging/media";
+import {
+  failedFrame,
+  loadFrame,
+  mediaFrame,
+  releaseFrame,
+  type MediaFrame,
+} from "../messaging/mediaFrame";
 import SharedTile from "./SharedTile.vue";
 import MessageAttachment from "./MessageAttachment.vue";
 import SegmentedControl from "./SegmentedControl.vue";
+import MediaViewer from "./MediaViewer.vue";
 
 const props = defineProps<{
   dialogId: string;
   messaging: ReturnType<typeof createMessagingSession>;
   viewport?: HTMLElement;
+  peer?: boolean;
 }>();
 const tabs = [
   {
@@ -43,6 +60,41 @@ const tabs = [
   },
 ] as const;
 const selected = ref<SharedKind>("media");
+const direction = ref<"forward" | "back">("forward");
+function select(value: SharedKind) {
+  if (value === selected.value) return;
+  closeMedia(false);
+  const index = (kind: SharedKind) =>
+    tabs.findIndex((tab) => tab.value === kind);
+  direction.value = index(value) > index(selected.value) ? "forward" : "back";
+  selected.value = value;
+}
+let touchOrigin: { x: number; y: number } | undefined;
+function rememberSwipe(event: TouchEvent) {
+  const touch = event.touches[0];
+  touchOrigin =
+    props.peer &&
+    !viewing.value &&
+    event.touches.length === 1 &&
+    touch.clientX >= 36
+      ? { x: touch.clientX, y: touch.clientY }
+      : undefined;
+}
+function swipeTab(event: TouchEvent) {
+  const origin = touchOrigin;
+  touchOrigin = undefined;
+  if (!origin || viewing.value || event.changedTouches.length !== 1) return;
+  const touch = event.changedTouches[0];
+  const dx = touch.clientX - origin.x;
+  if (
+    Math.abs(dx) < 54 ||
+    Math.abs(dx) < 1.6 * Math.abs(touch.clientY - origin.y)
+  )
+    return;
+  const index = tabs.findIndex((tab) => tab.value === selected.value);
+  const next = tabs[index + (dx < 0 ? 1 : -1)];
+  if (next) select(next.value);
+}
 const tab = computed(() => tabs.find((item) => item.value === selected.value)!);
 function collection() {
   return {
@@ -152,12 +204,15 @@ function cancel() {
 }
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
+  closeMedia(false);
   cancel();
   unsubscribe();
 });
 
 async function fetchPage() {
   const page = current.value;
+  const dialogId = props.dialogId;
+  const kind = selected.value;
   if (page.busy || (page.loaded && !page.cursor)) return;
   const controller = new AbortController();
   request = controller;
@@ -165,12 +220,17 @@ async function fetchPage() {
   page.error = "";
   try {
     const result = await props.messaging.sharedPage(
-      props.dialogId,
-      selected.value,
+      dialogId,
+      kind,
       page.cursor,
       controller.signal,
     );
-    if (controller.signal.aborted) return;
+    if (
+      controller.signal.aborted ||
+      dialogId !== props.dialogId ||
+      kind !== selected.value
+    )
+      return;
     if (result.nextCursor && result.nextCursor === page.cursor)
       throw new Error("Repeated page");
     for (const item of result.items) {
@@ -183,7 +243,12 @@ async function fetchPage() {
     page.loaded = true;
     for (const message of changes.values()) applyChange(message);
   } catch (cause) {
-    if (controller.signal.aborted) return;
+    if (
+      controller.signal.aborted ||
+      dialogId !== props.dialogId ||
+      kind !== selected.value
+    )
+      return;
     if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
       for (const { value } of tabs) Object.assign(pages[value], collection());
       page.error = "материалы чата недоступны";
@@ -200,10 +265,37 @@ const menu = ref<HTMLElement>();
 const grid = ref<HTMLElement>();
 const margin = ref(0);
 const width = ref(300);
+const tabsPinned = ref(false);
 watch(
-  selected,
-  () => {
+  [menu, () => props.viewport],
+  ([element, viewport], _, cleanup) => {
+    if (!props.peer || !element || !viewport) return;
+    function sync() {
+      tabsPinned.value =
+        viewport!.scrollTop > 0 &&
+        element!.getBoundingClientRect().top <=
+          viewport!.getBoundingClientRect().top + 1;
+    }
+    viewport.addEventListener("scroll", sync, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(viewport);
+    observer.observe(element);
+    sync();
+    cleanup(() => {
+      viewport.removeEventListener("scroll", sync);
+      observer.disconnect();
+    });
+  },
+  { flush: "post" },
+);
+watch(
+  [() => props.dialogId, selected],
+  ([dialogId], previous) => {
     cancel();
+    if (previous?.[0] && previous[0] !== dialogId) {
+      closeMedia(false);
+      for (const { value } of tabs) Object.assign(pages[value], collection());
+    }
     if (props.viewport && menu.value) {
       const top =
         menu.value.parentElement!.getBoundingClientRect().top -
@@ -235,12 +327,18 @@ watch(
   { flush: "post" },
 );
 const columns = computed(() => (selected.value === "media" ? 3 : 1));
+const peerList = computed(() => props.peer && selected.value !== "media");
+const listInset = computed(() =>
+  peerList.value && current.value.items.length ? 5 : 0,
+);
 const pitch = computed(() =>
   columns.value === 3
-    ? (width.value + 3) / 3
-    : selected.value === "file"
-      ? 70
-      : 78,
+    ? (width.value + (props.peer ? 4 : 3)) / 3
+    : peerList.value
+      ? 61
+      : selected.value === "file"
+        ? 70
+        : 78,
 );
 const virtualizer = useVirtualizer(
   computed(() => ({
@@ -250,6 +348,8 @@ const virtualizer = useVirtualizer(
     getScrollElement: () => props.viewport ?? null,
     estimateSize: () => pitch.value,
     scrollMargin: margin.value,
+    paddingStart: listInset.value,
+    paddingEnd: listInset.value,
     overscan: 1,
   })),
 );
@@ -264,94 +364,318 @@ const rows = computed(() =>
     ),
   })),
 );
+
+const viewing = ref<SharedItem>();
+const original = ref<MediaFrame>();
+const thumbnail = ref<HTMLElement>();
+const poster = ref<string>();
+let reader: AbortController | undefined;
+const moving = ref(false);
+const mediaItems = computed(() =>
+  pages.media.items.filter((item) => item.attachment),
+);
+const mediaIndex = computed(() =>
+  mediaItems.value.findIndex(
+    (item) => viewing.value && identity(item) === identity(viewing.value),
+  ),
+);
+const complete = computed(() => pages.media.loaded && !pages.media.cursor);
+const hasGallery = computed(
+  () => props.peer && (mediaItems.value.length > 1 || !!pages.media.cursor),
+);
+function neighborIndex(step: -1 | 1) {
+  const next = mediaIndex.value + step;
+  const count = mediaItems.value.length;
+  if (next >= 0 && next < count) return next;
+  // В завершённом списке можно листать по кругу, как в макете.
+  if (complete.value && count > 1) return (next + count) % count;
+  return -1;
+}
+function canMove(step: -1 | 1) {
+  return (
+    hasGallery.value &&
+    !moving.value &&
+    mediaIndex.value >= 0 &&
+    (neighborIndex(step) >= 0 ||
+      (step === 1 && !!pages.media.cursor && !pages.media.busy))
+  );
+}
+function galleryLabel(step: -1 | 1) {
+  const video =
+    mediaItems.value[neighborIndex(step)]?.attachment?.mediaType.startsWith(
+      "video/",
+    );
+  return (step < 0 ? "предыдущее " : "следующее ") + (video ? "видео" : "фото");
+}
+function findThumbnail(item: SharedItem) {
+  return Array.from(
+    grid.value?.querySelectorAll<HTMLButtonElement>("[data-shared-item]") ?? [],
+  ).find((element) => element.dataset.sharedItem === identity(item));
+}
+function syncOrigin(
+  element: HTMLElement | undefined = viewing.value &&
+    findThumbnail(viewing.value),
+) {
+  if (!viewing.value) return;
+  thumbnail.value = element;
+  const image = element?.querySelector<HTMLImageElement>(
+    "img:not(.micro-preview)",
+  );
+  poster.value =
+    image?.complete && image.naturalWidth
+      ? image.src
+      : microPreviewUrl(viewing.value.attachment ?? undefined) ||
+        image?.src ||
+        undefined;
+}
+watch(rows, () => syncOrigin(), { flush: "post" });
+watch(mediaItems, (items) => {
+  const item = viewing.value;
+  if (
+    item &&
+    !items.some(
+      (entry) =>
+        identity(entry) === identity(item) &&
+        entry.version === item.version &&
+        entry.objectId === item.objectId,
+    )
+  )
+    closeMedia(false);
+});
+function releaseOriginal() {
+  reader?.abort();
+  reader = undefined;
+  if (original.value) releaseFrame(original.value);
+  original.value = undefined;
+}
+function loadOriginal() {
+  if (!viewing.value || !original.value || !reader) return;
+  void loadFrame(
+    original.value,
+    props.messaging.sharedReader(viewing.value),
+    props.dialogId,
+    viewing.value.messageId,
+    reader.signal,
+  );
+}
+function openMedia(item: SharedItem, element?: HTMLElement) {
+  if (!item.attachment) return;
+  releaseOriginal();
+  viewing.value = item;
+  original.value = mediaFrame(item.attachment);
+  reader = new AbortController();
+  syncOrigin(element);
+  loadOriginal();
+}
+async function move(step: -1 | 1) {
+  if (!canMove(step)) return;
+  const currentItem = viewing.value;
+  let index = neighborIndex(step);
+  if (index < 0 && step === 1 && pages.media.cursor) {
+    moving.value = true;
+    try {
+      await fetchPage();
+    } finally {
+      moving.value = false;
+    }
+    if (!currentItem || viewing.value !== currentItem) return;
+    index = neighborIndex(step);
+  }
+  const item = mediaItems.value[index];
+  if (!item) return;
+  const target = findThumbnail(item);
+  if (target) target.scrollIntoView({ block: "nearest" });
+  else {
+    const rowIndex = pages.media.items.findIndex(
+      (entry) => identity(entry) === identity(item),
+    );
+    if (rowIndex >= 0)
+      virtualizer.value.scrollToIndex(Math.floor(rowIndex / columns.value), {
+        align: "auto",
+      });
+  }
+  openMedia(item, target);
+  await nextTick();
+  if (viewing.value === item) syncOrigin();
+}
+function closeMedia(restoreFocus = true) {
+  const item = viewing.value;
+  releaseOriginal();
+  viewing.value = undefined;
+  thumbnail.value = undefined;
+  poster.value = undefined;
+  if (restoreFocus && item)
+    void nextTick(() => {
+      (
+        findThumbnail(item) ??
+        menu.value?.querySelector<HTMLElement>("input:checked")
+      )?.focus({ preventScroll: true });
+    });
+}
 </script>
 <template>
-  <section class="shared-content" aria-label="материалы чата">
+  <section
+    class="shared-content"
+    :class="{ 'peer-materials': peer, 'tabs-pinned': tabsPinned }"
+    aria-label="материалы чата"
+    @touchstart.passive="rememberSwipe"
+    @touchend.passive="swipeTab"
+    @touchcancel="touchOrigin = undefined"
+  >
     <div ref="menu" class="shared-menu">
       <SegmentedControl
-        v-model="selected"
+        :model-value="selected"
+        :keyboard="peer"
         :options="tabs"
         label="материалы чата"
+        @update:model-value="select"
       />
     </div>
-    <div
-      ref="grid"
-      :class="['shared-grid', selected]"
-      :style="{ height: virtualizer.getTotalSize() + 'px' }"
-    >
-      <div
-        v-for="row in rows"
-        :key="row.index"
-        class="shared-row"
-        :style="{ top: row.top + 'px', height: pitch + 'px' }"
+    <div :class="{ 'shared-pages': peer }">
+      <Transition
+        :name="'peer-' + direction"
+        :css="!!peer"
+        @before-leave="(el) => ((el as HTMLElement).inert = true)"
       >
-        <template
-          v-for="item in row.items"
-          :key="identity(item) + '/' + item.version"
-        >
-          <SharedTile
-            v-if="item.kind === 'media' && item.attachment"
-            :dialog-id="dialogId"
-            :item="item"
-            :messaging="messaging"
-          />
-          <MessageAttachment
-            v-else-if="item.objectId"
-            :dialog-id="dialogId"
-            :message-id="item.messageId"
-            :attachment="item.attachment ?? undefined"
-            :object-id="item.objectId"
-            :read="messaging.sharedReader(item)"
-          />
-          <a
-            v-else-if="item.url"
-            class="shared-link"
-            :href="item.url"
-            target="_blank"
-            rel="noopener noreferrer"
-            tabindex="-1"
+        <div :key="peer ? selected : 'shared'" class="shared-page">
+          <div
+            ref="grid"
+            :class="[
+              'shared-grid',
+              selected,
+              { 'peer-list pane-section': listInset },
+            ]"
+            :style="{ height: virtualizer.getTotalSize() + 'px' }"
           >
-            <span class="link-mark"
-              ><Link2 :size="21" aria-hidden="true"
-            /></span>
-            <span class="link-info"
-              ><strong>{{ webAddress(item.url)?.hostname }}</strong
-              ><span dir="ltr">{{ item.url }}</span
-              ><time :datetime="item.sentAt">{{
-                date.format(new Date(item.sentAt))
-              }}</time></span
+            <div
+              v-for="row in rows"
+              :key="row.index"
+              class="shared-row"
+              :style="{ top: row.top + 'px', height: pitch + 'px' }"
             >
-            <ArrowUpRight :size="16" aria-hidden="true" />
-          </a>
-        </template>
-      </div>
+              <template
+                v-for="item in row.items"
+                :key="identity(item) + '/' + item.version"
+              >
+                <SharedTile
+                  v-if="item.kind === 'media' && item.attachment"
+                  :dialog-id="dialogId"
+                  :item="item"
+                  :messaging="messaging"
+                  :keyboard="peer"
+                  @open="openMedia(item, $event)"
+                />
+                <MessageAttachment
+                  v-else-if="item.objectId"
+                  :dialog-id="dialogId"
+                  :message-id="item.messageId"
+                  :attachment="item.attachment ?? undefined"
+                  :object-id="item.objectId"
+                  :read="messaging.sharedReader(item)"
+                  :keyboard="peer"
+                  :peer="peer"
+                />
+                <a
+                  v-else-if="item.url"
+                  class="shared-link"
+                  :href="item.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :tabindex="peer ? 0 : -1"
+                  :title="peer ? item.url : undefined"
+                >
+                  <span class="link-mark"
+                    ><Link2 :size="21" aria-hidden="true"
+                  /></span>
+                  <span class="link-info"
+                    ><strong>{{ webAddress(item.url)?.hostname }}</strong
+                    ><span dir="ltr">{{ item.url }}</span
+                    ><time v-if="!peer" :datetime="item.sentAt">{{
+                      date.format(new Date(item.sentAt))
+                    }}</time></span
+                  >
+                  <ArrowUpRight :size="16" aria-hidden="true" />
+                </a>
+              </template>
+            </div>
+          </div>
+          <div
+            v-if="current.busy || !settled"
+            class="shared-status"
+            role="status"
+          >
+            <span class="ui-skeleton" aria-hidden="true" /><span class="sr-only"
+              >загружаем материалы…</span
+            >
+          </div>
+          <div v-else-if="current.error" class="shared-status" role="status">
+            {{ current.error }}
+            <button
+              type="button"
+              class="chat-action"
+              data-ui-button="secondary"
+              :tabindex="peer ? 0 : -1"
+              @click="fetchPage"
+            >
+              повторить
+            </button>
+          </div>
+          <div
+            v-else-if="current.cursor"
+            ref="boundary"
+            class="shared-boundary"
+            aria-hidden="true"
+          />
+          <div
+            v-else-if="!current.items.length"
+            class="shared-status shared-empty"
+            role="status"
+          >
+            <component :is="tab.icon" :size="26" aria-hidden="true" />{{
+              tab.empty
+            }}
+          </div>
+        </div>
+      </Transition>
     </div>
-    <div v-if="current.busy || !settled" class="shared-status" role="status">
-      <span class="ui-skeleton" aria-hidden="true" /><span class="sr-only"
-        >загружаем материалы…</span
-      >
-    </div>
-    <div v-else-if="current.error" class="shared-status" role="status">
-      {{ current.error }}
-      <button
-        type="button"
-        class="chat-action"
-        data-ui-button="secondary"
-        tabindex="-1"
-        @click="fetchPage"
-      >
-        повторить
-      </button>
-    </div>
-    <div
-      v-else-if="current.cursor"
-      ref="boundary"
-      class="shared-boundary"
-      aria-hidden="true"
-    />
-    <div v-else-if="!current.items.length" class="shared-status" role="status">
-      <component :is="tab.icon" :size="26" aria-hidden="true" />{{ tab.empty }}
-    </div>
+    <MediaViewer
+      v-if="original && viewing"
+      :kind="original.kind"
+      :attachment="original"
+      :thumbnail="thumbnail"
+      :poster="poster"
+      @error="failedFrame(original)"
+      @retry="loadOriginal"
+      @closed="closeMedia()"
+      @move="move"
+    >
+      <template v-if="hasGallery" #footer>
+        <div class="peer-view-nav chat-glass">
+          <button
+            type="button"
+            data-ui-button="icon"
+            :aria-label="galleryLabel(-1)"
+            :disabled="!canMove(-1)"
+            @click="move(-1)"
+          >
+            <ChevronLeft aria-hidden="true" />
+          </button>
+          <span aria-live="polite"
+            >{{ mediaIndex + 1 }} / {{ mediaItems.length
+            }}{{ complete ? "" : "+" }}</span
+          >
+          <button
+            type="button"
+            data-ui-button="icon"
+            :aria-label="galleryLabel(1)"
+            :disabled="!canMove(1)"
+            @click="move(1)"
+          >
+            <ChevronRight aria-hidden="true" />
+          </button>
+        </div>
+      </template>
+    </MediaViewer>
   </section>
 </template>
 <style scoped>
@@ -368,6 +692,28 @@ const rows = computed(() =>
   background: color-mix(in srgb, var(--chat-surface) 86%, transparent);
   background-clip: content-box;
   --segment-font-size: 14px;
+}
+.peer-materials .shared-menu {
+  border-radius: 0;
+  background: none;
+  isolation: isolate;
+}
+.peer-materials .shared-menu::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * var(--gutter));
+  z-index: -1;
+  background: linear-gradient(
+    to bottom,
+    var(--chat-surface) 0%,
+    var(--chat-surface) 65%,
+    transparent
+  );
+  pointer-events: none;
+  opacity: 0;
+}
+.peer-materials.tabs-pinned .shared-menu::before {
+  opacity: 1;
 }
 .shared-grid {
   position: relative;
@@ -386,6 +732,54 @@ const rows = computed(() =>
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   padding-bottom: 3px;
+}
+.peer-materials .shared-grid {
+  border-radius: 20px;
+}
+.peer-materials .media .shared-row {
+  gap: 4px;
+  padding-bottom: 4px;
+}
+.peer-materials .media .shared-row :deep(.photo-tile) {
+  border-radius: 6px;
+}
+.peer-materials .media .shared-row :deep(.photo-tile img) {
+  transition: filter 160ms ease;
+}
+.peer-materials .media .shared-row :deep(.photo-tile:hover img),
+.peer-materials .media .shared-row :deep(.photo-tile:active img) {
+  filter: brightness(0.88);
+}
+.peer-view-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 32px;
+  padding: 2px;
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.peer-view-nav button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.peer-view-nav button:hover {
+  background: var(--chat-hover);
+}
+.peer-view-nav svg {
+  width: 20px;
+  height: 20px;
+}
+.peer-view-nav span {
+  min-width: 46px;
+  text-align: center;
 }
 .shared-row :deep(.message-attachment) {
   width: 100%;
@@ -412,6 +806,28 @@ const rows = computed(() =>
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.peer-materials .shared-grid.peer-list {
+  border-radius: 24px;
+}
+.peer-list .shared-row {
+  inset-inline: 5px;
+  padding-bottom: 0;
+}
+.peer-list .shared-row :deep(.peer-file) {
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border-radius: 20px;
+  background: transparent;
+}
+.peer-list .shared-row :deep(.peer-file .message-attachment-bar) {
+  gap: 14px;
+  padding: 0 10px;
+}
+.peer-list .shared-row :deep(.peer-file .message-attachment-info small) {
+  font-size: 13px;
+  opacity: 1;
 }
 .shared-link {
   display: flex;
@@ -457,6 +873,25 @@ const rows = computed(() =>
   font-size: 11px;
   color: var(--muted);
 }
+.peer-list .shared-link {
+  height: 100%;
+  gap: 14px;
+  padding: 0 12px 0 10px;
+  border-radius: 20px;
+}
+.peer-list .link-mark {
+  width: 20px;
+  aspect-ratio: auto;
+  background: none;
+}
+.peer-list .link-mark svg {
+  width: 18px;
+  height: 18px;
+}
+.peer-list .link-info span,
+.peer-list .shared-link > svg {
+  color: var(--muted);
+}
 .shared-status {
   display: grid;
   justify-items: center;
@@ -472,5 +907,49 @@ const rows = computed(() =>
 }
 .shared-boundary {
   height: 1px;
+}
+.shared-pages {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  touch-action: pan-y;
+}
+.shared-pages .shared-empty {
+  padding: 34px 12px;
+  gap: 12px;
+  border-radius: 24px;
+  background:
+    var(--chat-glass-sheen),
+    color-mix(in srgb, var(--chat-surface) 70%, var(--chat-field));
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 1px 0 #ffffff35,
+    0 6px 16px #12143708;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .peer-forward-enter-active,
+  .peer-forward-leave-active,
+  .peer-back-enter-active,
+  .peer-back-leave-active {
+    transition:
+      transform 300ms cubic-bezier(0.27, 0.73, 0.19, 1),
+      opacity 220ms ease;
+  }
+  .peer-forward-leave-active,
+  .peer-back-leave-active {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .peer-forward-enter-from,
+  .peer-back-leave-to {
+    transform: translateX(26%);
+    opacity: 0;
+  }
+  .peer-forward-leave-to,
+  .peer-back-enter-from {
+    transform: translateX(-26%);
+    opacity: 0;
+  }
 }
 </style>

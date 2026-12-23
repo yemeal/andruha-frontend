@@ -343,8 +343,7 @@ p {
   font-family: inherit;
 }
 .glass-field,
-.product-button.secondary,
-.product-button.danger {
+.product-button.secondary {
   background: var(--field);
   box-shadow: var(--rim);
   transition:
@@ -380,19 +379,23 @@ textarea.glass-field {
   width: 100%;
 }
 .product-button.primary {
-  background: var(--action);
+  background: var(--chat-accent-sheen, none), var(--action);
   color: white;
-  box-shadow: var(--rim);
+  box-shadow: var(--chat-accent-rim, var(--rim));
 }
 .product-button.primary:hover:not(:disabled) {
-  background: var(--action-hover);
+  background-color: var(--action-hover);
 }
-.product-button.secondary:hover:not(:disabled),
-.product-button.danger:hover:not(:disabled) {
+.product-button.secondary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--field) 90%, var(--muted));
 }
 .product-button.danger {
-  color: var(--danger);
+  background: var(--chat-accent-sheen, none), var(--ui-danger-surface);
+  color: white;
+  box-shadow: var(--chat-accent-rim, var(--rim));
+}
+.product-button.danger:hover:not(:disabled) {
+  background-color: var(--ui-danger-hover);
 }
 .product-button:active:not(:disabled) {
   transform: translateY(1px);

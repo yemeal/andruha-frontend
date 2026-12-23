@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { Bookmark } from "@lucide/vue";
-import { avatarTone } from "../messaging/presentation";
+import { avatarTone, avatarToneColors } from "../messaging/presentation";
+import type { ProfileAvatarReader } from "../messaging/profileAvatars";
 
 const props = defineProps<{
   name: string;
@@ -11,30 +12,66 @@ const props = defineProps<{
   online?: boolean;
   avatarObjectId?: string | null;
   readGroupAvatar?: (id: string, signal: AbortSignal) => Promise<Blob>;
+  profileAvatarKey?: string | null;
+  profileUserId?: string;
+  readProfileAvatar?: ProfileAvatarReader;
 }>();
 const surface = ref<HTMLElement>();
 const avatarUrl = ref("");
-const source = computed(() => avatarUrl.value || props.src);
+const source = computed(() => props.src || avatarUrl.value);
 const photo = ref<HTMLImageElement>();
 const photoReady = ref(false);
+const photoFailed = ref(false);
+const hasRemotePhoto = computed(
+  () =>
+    !!(
+      (props.avatarObjectId && props.readGroupAvatar) ||
+      (props.profileAvatarKey && props.readProfileAvatar)
+    ),
+);
+const loadingPhoto = computed(
+  () =>
+    props.kind !== "saved" &&
+    !!(source.value || hasRemotePhoto.value) &&
+    !photoReady.value &&
+    !photoFailed.value,
+);
 watch(source, () => {
   photoReady.value = false;
+  photoFailed.value = false;
 });
 watch(
-  [surface, () => props.avatarObjectId, () => props.identity],
-  ([element, objectId, id], _, cleanup) => {
-    const load = props.readGroupAvatar;
-    if (!element || !objectId || !load) return;
+  [
+    surface,
+    () => props.avatarObjectId,
+    () => props.identity,
+    () => props.profileAvatarKey,
+    () => props.profileUserId,
+    () => props.src,
+  ],
+  ([element, objectId, id, key, userId, preview], _, cleanup) => {
+    const groupLoader = props.readGroupAvatar;
+    const profileLoader = props.readProfileAvatar;
+    photoFailed.value = false;
+    if (
+      !element ||
+      preview ||
+      (!(objectId && groupLoader) && !(key && profileLoader))
+    )
+      return;
     const controller = new AbortController();
     const observer = new IntersectionObserver(async ([entry]) => {
       if (!entry.isIntersecting) return;
       observer.disconnect();
       try {
-        const blob = await load(id, controller.signal);
+        const blob =
+          objectId && groupLoader
+            ? await groupLoader(id, controller.signal)
+            : await profileLoader!(userId || id, key!, controller.signal);
         if (!controller.signal.aborted)
           avatarUrl.value = URL.createObjectURL(blob);
       } catch {
-        // Initials stay visible while the group photo is unavailable.
+        if (!controller.signal.aborted) photoFailed.value = true;
       }
     });
     observer.observe(element);
@@ -47,11 +84,23 @@ watch(
   },
   { flush: "post" },
 );
-function updatePhotoReady(event: Event) {
-  if (event.currentTarget === photo.value)
-    photoReady.value = event.type === "load";
+async function updatePhotoReady(event: Event) {
+  const image = event.currentTarget as HTMLImageElement;
+  if (image !== photo.value) return;
+  let ready = event.type === "load";
+  if (ready) {
+    try {
+      await image.decode();
+    } catch {
+      ready = false;
+    }
+  }
+  if (image !== photo.value) return;
+  photoReady.value = ready;
+  photoFailed.value = !ready;
 }
 const tone = computed(() => avatarTone(props.identity));
+const toneColors = computed(() => avatarToneColors[tone.value]);
 const initials = computed(() => {
   const words = props.name.replace(/^@/, "").trim().split(/\s+/u);
   return (
@@ -64,17 +113,28 @@ const initials = computed(() => {
 <template>
   <span
     ref="surface"
-    :class="['chat-avatar', 'tone-' + tone, kind]"
+    :class="[
+      'chat-avatar',
+      'tone-' + tone,
+      kind,
+      { 'photo-loading': loadingPhoto },
+    ]"
+    :style="{
+      '--avatar-tone-ink': toneColors.ink,
+      '--avatar-tone-fill': toneColors.fill,
+    }"
     aria-hidden="true"
   >
     <Bookmark v-if="kind === 'saved'" :size="20" />
-    <span v-else>{{ initials }}</span>
+    <span v-else-if="!loadingPhoto">{{ initials }}</span>
+    <span v-if="loadingPhoto" class="ui-skeleton avatar-photo-skeleton" />
     <img
       v-if="source"
       :key="source"
       ref="photo"
       :src="source"
       :class="{ 'photo-ready': photoReady }"
+      decoding="async"
       alt=""
       @load="updatePhotoReady"
       @error="updatePhotoReady"
@@ -85,6 +145,8 @@ const initials = computed(() => {
 
 <style scoped>
 .chat-avatar {
+  color: var(--avatar-tone-ink);
+  background: var(--avatar-tone-fill);
   --avatar-size: 44px;
   width: var(--avatar-size);
   height: var(--avatar-size);
@@ -114,29 +176,20 @@ const initials = computed(() => {
 .chat-avatar img.photo-ready {
   opacity: 1;
 }
-.tone-iris {
-  color: #45479a;
-  background: #e2e1ff;
+.chat-avatar.photo-loading {
+  background: var(--chat-soft, #8882);
 }
-.tone-mint {
-  color: #286650;
-  background: #d6eee1;
+.chat-avatar .avatar-photo-skeleton {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: inherit;
 }
-.tone-apricot {
-  color: #914b2d;
-  background: #f9deca;
-}
-.tone-rose {
-  color: #873e60;
-  background: #f5dce6;
-}
-.tone-sky {
-  color: #355e86;
-  background: #d9e9f7;
-}
-.tone-lilac {
-  color: #714489;
-  background: #eadcf3;
+@media (prefers-reduced-motion: no-preference) {
+  .chat-avatar img {
+    transition: opacity var(--chat-motion-fast, 180ms) ease;
+  }
 }
 .group,
 .saved {
