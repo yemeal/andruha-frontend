@@ -108,8 +108,19 @@ const replies = {
   "/api/v1/profiles/me": self,
   "/api/v1/profiles/batch": [person],
   ["/api/v1/profiles/" + peer]: person,
-  "/api/v1/settings/me": { user_id: user, theme: "system", version: 1 },
+  "/api/v1/settings/me": {
+    user_id: user,
+    theme: "system",
+    chat_background: "auto",
+    privacy: {
+      who_can_see_avatar: "ALL",
+      who_can_see_bio: "ALL",
+      who_can_find_by_username: "ALL",
+    },
+    version: 1,
+  },
   [dialogs]: { items: cards, nextCursor: null },
+  [dialogs + "direct"]: { dialog: direct, created: false },
 };
 for (const card of cards) {
   const path = dialogs + card.dialogId;
@@ -159,14 +170,23 @@ try {
   });
   page.setDefaultTimeout(5000);
   let guest = false;
+  const ticket = (key) => ({
+    url: origin + "art/fox-front.webp?media=" + encodeURIComponent(key),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== new URL(origin).origin) return route.abort();
     const path = url.pathname;
-    if (path.endsWith("/download"))
+    if (path === dialogs + group.dialogId + "/attachments/thumbnails")
       return route.fulfill({
-        json: { url: origin + "art/fox-front.webp", expiresAt: date },
+        json: route
+          .request()
+          .postDataJSON()
+          .map(({ objectId }) => ticket(objectId)),
       });
+    if (path.endsWith("/download"))
+      return route.fulfill({ json: ticket(path) });
     if (!path.startsWith("/api/")) return route.continue();
     if (
       path === dialogs + direct.dialogId + "/messages/" + message.messageId &&
@@ -411,34 +431,40 @@ try {
   showList();
   await visible(".chat-item");
   await tap(button("открыть свой профиль"));
-  await visible(".profile-skeleton");
+  const profile = find(".profile-slot .profile-pane");
+  await profile.locator(".profile-skeleton").waitFor();
   await shot("02-profile-loading");
   const profileHeight = async () =>
-    Math.round(
-      (await find(".modal-backdrop .modal-card").boundingBox()).height,
-    );
+    Math.round((await profile.boundingBox()).height);
   const placeholderHeight = await profileHeight();
   showProfile();
-  await visible(".profile-form");
+  const home = profile.locator(".screen-home .portrait-text h2");
+  await home.waitFor();
   assert.ok(
     Math.abs(placeholderHeight - (await profileHeight())) <= 6,
     "высота профиля при загрузке",
   );
+  assert.equal(await home.textContent(), self.display_name);
+  await tap(button("изменить профиль"));
   assert.equal(
-    await find(".profile-form input[type=text],.profile-form input:not([type])")
-      .first()
-      .inputValue(),
+    await profile.locator("#profile-name").inputValue(),
     self.display_name,
   );
+  await tap(".sidebar-heading .heading-back button");
+  await home.waitFor();
+  await tap(button("оформление"));
+  await profile.locator(".screen-appearance").waitFor();
+  await settle();
   const dark = page.getByRole("radio", { name: "тёмная" });
   const light = page.getByRole("radio", { name: "светлая" });
+  const surface = () =>
+    find("main.messenger").evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+  const lightSurface = await surface();
   await tap(dark);
   await visible(".is-appearance-transition");
   assert.ok(await light.isDisabled());
-  const surface = () =>
-    find(".modal-backdrop .modal-card").evaluate(
-      (el) => getComputedStyle(el).backgroundColor,
-    );
   assert.match(await surface(), /^rgb\(/);
   const rect = await light.boundingBox();
   await touch("touchStart", [
@@ -456,11 +482,16 @@ try {
   await gone(".is-appearance-transition");
   assert.ok(await dark.isChecked());
   assert.ok(await light.isEnabled());
+  await visible('main[data-theme="dark"]');
   assert.match(await surface(), /^rgb\(/);
+  assert.notEqual(await surface(), lightSurface);
   await shot("03-theme");
   await swipe(50, 160);
-  await gone(".modal-backdrop");
+  await tap(button("не сохранять"));
+  await home.waitFor();
   await visible('main[data-theme="light"]');
+  await swipe(50, 160);
+  await gone(".profile-slot");
   await shot("04-chats");
   await checkScrollBoundary(".chat-list");
   console.log("landing → app, profile loading, rapid theme taps OK");
@@ -625,8 +656,13 @@ try {
   await visible(".group-portrait");
   await shot("08-group");
   await tap('[data-member="' + peer + '"]');
-  await visible(".person-portrait");
-  await swipe();
+  await gone(".info-pane");
+  await visible(".chat-summary");
+  assert.match(await find(".chat-summary").innerText(), /Миша/);
+  await tap(".mobile-back");
+  await gone(".chat-summary");
+  await open(group);
+  await tap(".chat-summary");
   await visible(".group-portrait");
   await tap(".invite-button");
   await visible(".panel-form");
@@ -634,7 +670,8 @@ try {
   await swipe(30, 500);
   await visible(".group-portrait");
   await tap(button("редактировать группу"));
-  await visible(".panel-form");
+  await visible("#group-title");
+  await visible("#group-description");
   await shot("18-edit-group");
   await page.goBack();
   await visible(".group-portrait");
@@ -642,7 +679,7 @@ try {
   await gone(".info-pane");
   await page.goBack();
   await gone(".chat-summary");
-  console.log("group → member, invite, edit → group → conversation → list OK");
+  console.log("group → direct, invite, edit → group → conversation → list OK");
 
   await tap(button("новый чат"));
   await visible(".new-chat-dialog");
@@ -711,20 +748,29 @@ try {
     await visible(".chat-item");
   }
   await tap(button("открыть свой профиль"));
-  await visible(".profile-form");
-  await tap(".logout-button");
+  await home.waitFor();
+  await tap(button("выйти из аккаунта"));
+  await tap(button("выйти"));
   await visible(".header-login");
   await page.setViewportSize({ width: 393, height: 852 });
-  const gameCard = find(".dialogue-card");
-  await gameCard.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const game = await gameCard.boundingBox();
+  async function centerForGesture(target) {
+    await target.waitFor();
+    await target.evaluate(async (el) => {
+      await document.fonts.ready;
+      await new Promise(requestAnimationFrame);
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise(requestAnimationFrame);
+    });
+    await settle();
+    return target.boundingBox();
+  }
+  const game = await centerForGesture(find(".dialogue-card"));
   await swipe(game.x + 52, game.y + game.height / 2, 120, 0, { hold: true });
   await visible(".dialogue-card.is-answered");
   assert.equal(page.url(), origin);
   await shot("22-game");
   const apple = find(".game-snack.snack-apple").first();
-  await apple.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const food = await apple.boundingBox();
+  const food = await centerForGesture(apple);
   const x = food.x + food.width / 2;
   const y = food.y + food.height / 2;
   await touch("touchStart", [{ x, y }]);
