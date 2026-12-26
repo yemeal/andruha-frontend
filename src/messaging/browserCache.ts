@@ -20,7 +20,12 @@ type OriginalKey = [dialogId: string, messageId: string, objectId: string];
 export type MediaKey =
   | OriginalKey
   | [...OriginalKey, variant: "thumb320-v1" | "thumbnail" | "preview"];
-type Usage = { key: MediaKey; size: number; used: number };
+type Usage = {
+  key: MediaKey;
+  size: number;
+  used: number;
+  authorizedAt?: number;
+};
 type Totals = { bytes: number; count: number };
 export type CachedHistory = {
   id: string;
@@ -170,6 +175,19 @@ export function createBrowserCache(ownerId: string, onDeleted: () => void) {
     return transaction([MEDIA, USAGE], "readwrite", (tx) => action(tx, bytes));
   }
 
+  function getEntry(key: MediaKey) {
+    return mediaTransaction(async (tx) => {
+      const usage = tx.objectStore(USAGE);
+      const entry: Usage | undefined = await read(usage.get(key));
+      if (!entry || entry.used < Date.now() - MEDIA_AGE) return;
+      const blob: Blob | undefined = await read(tx.objectStore(MEDIA).get(key));
+      if (!(blob instanceof Blob) || !blob.size || blob.size !== entry.size)
+        return;
+      usage.put({ ...entry, used: Date.now() });
+      return { blob, authorizedAt: entry.authorizedAt ?? 0 };
+    });
+  }
+
   return {
     load() {
       return transaction([HISTORY], "readonly", async (tx) => {
@@ -222,21 +240,11 @@ export function createBrowserCache(ownerId: string, onDeleted: () => void) {
         return fresh;
       });
     },
-    get(key: MediaKey) {
-      return mediaTransaction(async (tx) => {
-        const usage = tx.objectStore(USAGE);
-        const entry: Usage | undefined = await read(usage.get(key));
-        if (!entry || entry.used < Date.now() - MEDIA_AGE) return;
-        const blob: Blob | undefined = await read(
-          tx.objectStore(MEDIA).get(key),
-        );
-        if (!(blob instanceof Blob) || !blob.size || blob.size !== entry.size)
-          return;
-        usage.put({ ...entry, used: Date.now() });
-        return blob;
-      });
+    getEntry,
+    async get(key: MediaKey) {
+      return (await getEntry(key))?.blob;
     },
-    put(key: MediaKey, blob: Blob) {
+    put(key: MediaKey, blob: Blob, authorizedAt?: number) {
       return mediaTransaction(async (tx, bytes) => {
         if (!blob.size || blob.size > bytes) return;
         const usage = tx.objectStore(USAGE);
@@ -249,7 +257,7 @@ export function createBrowserCache(ownerId: string, onDeleted: () => void) {
         // не вытеснить только что добавленный файл.
         await trim(tx, totals, bytes);
         tx.objectStore(MEDIA).put(blob, key);
-        usage.put({ key, size: blob.size, used: Date.now() });
+        usage.put({ key, size: blob.size, used: Date.now(), authorizedAt });
       });
     },
     forget(dialogId: string, messageId?: string) {

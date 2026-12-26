@@ -1463,10 +1463,21 @@ function confirm() {
           />
           <div
             v-else-if="page === 'qr' && qrState === 'loading'"
-            class="body-stack"
+            class="body-stack qr-stack qr-loading"
             role="status"
+            aria-label="загрузка qr-кода"
+            aria-busy="true"
           >
-            загружаем qr-код…
+            <div class="qr-art ui-skeleton" aria-hidden="true" />
+            <div class="pane-section qr-actions" aria-hidden="true">
+              <div v-for="line in 3" :key="line" class="row">
+                <span class="ui-skeleton" />
+                <span class="ui-skeleton name-skeleton" />
+              </div>
+            </div>
+            <div class="action-dock" aria-hidden="true">
+              <div class="ui-skeleton" />
+            </div>
           </div>
           <div
             v-else-if="page === 'qr' && qrState === 'error'"

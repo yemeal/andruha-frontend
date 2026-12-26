@@ -31,7 +31,7 @@ import {
   type CachedHistory,
 } from "./browserCache";
 import { createMediaCache } from "./mediaCache";
-import { createProfileMediaCache } from "./profileAvatars";
+import { createProfileMediaCache, PROFILE_PREFIX } from "./profileAvatars";
 import {
   fetchMedia,
   MediaUploadError,
@@ -142,6 +142,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   const profileMedia = createProfileMediaCache(
     controller.signal,
     () => ownerId,
+    () => storage,
   );
   const http = messagingHttp(controller.signal);
   const downloadMedia = createMediaDownloads(http);
@@ -812,7 +813,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   function rememberProfile(profile: PublicProfile) {
     if (!live()) return;
     const previous = profiles.get(profile.user_id);
-    if (previous?.avatar_key !== profile.avatar_key)
+    if (previous && previous.avatar_key !== profile.avatar_key)
       profileMedia.invalidate(profile.user_id, "avatar");
     const before = previous?.banner;
     const after = profile.banner;
@@ -1016,8 +1017,10 @@ export function createMessagingSession(sessionExpired: () => void) {
       for (const id of restored.keys()) if (!snapshot.has(id)) revoke(id);
       media.prune(
         ([id, messageId, objectId]) =>
-          !snapshot.has(id) ||
-          (!messageId && snapshot.get(id)?.group?.avatarObjectId !== objectId),
+          !id.startsWith(PROFILE_PREFIX) &&
+          (!snapshot.has(id) ||
+            (!messageId &&
+              snapshot.get(id)?.group?.avatarObjectId !== objectId)),
       );
       for (const id of drafts.keys()) if (!snapshot.has(id)) setDraft(id, "");
       const dialogs = [...snapshot.values()];

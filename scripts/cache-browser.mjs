@@ -358,7 +358,14 @@ try {
   await openGroup();
   assert.equal(counts.bytes, 5);
   await page.getByLabel("открыть свой профиль").click();
-  await page.locator(".logout-button").click();
+  // При замороженных часах Vue может принять следующий клик за событие,
+  // которое произошло до появления кнопки в DOM.
+  await page.clock.setFixedTime(new Date(Date.now() + 7 * 60_000));
+  await page
+    .getByRole("button", { name: "выйти из аккаунта", exact: true })
+    .click();
+  await page.clock.setFixedTime(new Date(Date.now() + 8 * 60_000));
+  await page.getByRole("button", { name: "выйти", exact: true }).click();
   await page.waitForURL(origin);
   await page.goto(origin + "app");
   await openGroup();
