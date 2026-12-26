@@ -1,5 +1,15 @@
-import { ApiError, authenticated, type PublicProfile } from "../api";
-import type { Attachment, DownloadTicket, MediaVariant } from "./media";
+import {
+  ApiError,
+  authenticated,
+  type Banner,
+  type PublicProfile,
+} from "../api";
+import type {
+  Attachment,
+  BannerCrop,
+  DownloadTicket,
+  MediaVariant,
+} from "./media";
 
 const prefix = "/api/v1/dialogues";
 const view = "groups-v1";
@@ -9,6 +19,7 @@ const READERS_PAGE_SIZE = 20;
 const HISTORY_PAGE_SIZE = 100;
 export const MAX_MESSAGE_LENGTH = 4096;
 export const MAX_GROUP_TITLE_LENGTH = 128;
+export const MAX_GROUP_DESCRIPTION_LENGTH = 500;
 export const MAX_INITIAL_MEMBERS = 999;
 export const PROFILE_BATCH_SIZE = 100;
 
@@ -50,17 +61,26 @@ export type DialogSnapshot = Omit<Dialog, "lastMessage"> & {
   lastMessage: MessageSnapshot | null;
 };
 
-export type Group = Pick<
-  Dialog,
-  "dialogId" | "createdAt" | "participantIds"
-> & {
-  kind: "GROUP";
-  title: string;
-  ownerId: string;
-  version: number;
-  avatarObjectId: string | null;
-  lastMemberAddedAt?: string;
+export type GroupProfileChange = {
+  title?: string;
+  description?: string | null;
+  avatarObjectId?: string | null;
+  avatarSourceId?: string | null;
+  avatarCrop?: BannerCrop | null;
+  banner?: Banner | null;
+  bannerSourceId?: string | null;
+  bannerCrop?: BannerCrop | null;
 };
+
+export type Group = GroupProfileChange &
+  Pick<Dialog, "dialogId" | "createdAt" | "participantIds"> & {
+    kind: "GROUP";
+    title: string;
+    ownerId: string;
+    version: number;
+    avatarObjectId: string | null;
+    lastMemberAddedAt?: string;
+  };
 
 type Page<T> = { items: T[]; nextCursor: string | null };
 
@@ -241,6 +261,32 @@ export function messagingHttp(signal: AbortSignal) {
       json<DownloadTicket>(`${prefix}/${id}/avatar/download`, {
         signal,
         cache: "no-store",
+      }),
+    groupBannerDownload: (id: string, objectId: string, signal: AbortSignal) =>
+      json<DownloadTicket>(
+        `${prefix}/${id}/banner/download?objectId=${encodeURIComponent(objectId)}`,
+        { signal, cache: "no-store" },
+      ),
+    groupSourceDownload: (
+      id: string,
+      kind: "avatar" | "banner",
+      signal: AbortSignal,
+    ) =>
+      json<DownloadTicket>(`${prefix}/${id}/${kind}/source/download`, {
+        signal,
+        cache: "no-store",
+      }),
+    saveGroupProfile: (
+      id: string,
+      patch: GroupProfileChange,
+      key: string,
+      signal: AbortSignal,
+    ) =>
+      json<Group>(`${prefix}/${id}/group`, {
+        method: "PATCH",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify(patch),
+        signal,
       }),
     readers: (id: string, messageId: string, cursor: string | null) => {
       const params = new URLSearchParams({ limit: String(READERS_PAGE_SIZE) });

@@ -46,22 +46,22 @@ const shots = [
     "group-panel",
     "панель группы",
     "панели",
-    "Обложка, состав, роль владельца, приглашение и настройки.",
-    "components/ChatInfoPanel.vue:280",
+    "Шапка и описание. Список людей открывается первым, материалы загружаются при выборе вкладки.",
+    "components/ChatInfoPanel.vue:387",
   ],
   [
     "member",
     "карточка участника",
     "панели",
-    "Аватар, ник, отметка профиля, описание, переход в личный чат и операции с участником.",
-    "components/ChatInfoPanel.vue:410",
+    "Профиль автора сообщения. Нажатие на человека в составе группы сразу открывает личный чат.",
+    "components/ChatInfoPanel.vue:565",
   ],
   [
     "group-settings",
     "настройки группы",
     "панели",
-    "Переименование и переход к выбору нового владельца.",
-    "components/ChatInfoPanel.vue:494",
+    "Участники меняют название. Владелец также редактирует фото, баннер и описание.",
+    "components/profile/GroupEditor.vue:108",
   ],
   [
     "invite",
@@ -79,10 +79,10 @@ const shots = [
   ],
   [
     "transfer",
-    "выбор владельца",
+    "меню участника",
     "панели",
-    "Повторно используется строка участника.",
-    "components/ChatInfoPanel.vue:368",
+    "Правый клик или долгое нажатие. Исключение и передача владения требуют подтверждения.",
+    "components/useMemberMenu.ts:34",
   ],
   [
     "group-confirm",
@@ -264,7 +264,7 @@ const shots = [
     "группа на телефоне",
     "телефон",
     "Панель участников занимает отдельный экран.",
-    "components/ChatInfoPanel.vue:280",
+    "components/ChatInfoPanel.vue:387",
   ],
   [
     "auth",
@@ -578,8 +578,10 @@ for (const kind of ["все", ...new Set(shots.map((s) => s[2]))]) {
 }
 showGallery("все");
 
-document.querySelectorAll("input[name=theme]").forEach((radio) => {
+const themeInputs = document.querySelectorAll("input[name=theme], input[name=skeleton-theme]");
+themeInputs.forEach((radio) => {
   radio.addEventListener("change", () => {
+    for (const input of themeInputs) input.checked = input.value === radio.value;
     document
       .querySelectorAll(".product")
       .forEach((sample) => (sample.dataset.theme = radio.value));

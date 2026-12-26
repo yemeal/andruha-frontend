@@ -21,6 +21,8 @@
         <div class="wordmark">андрюха<span>.</span></div>
         <nav aria-label="разделы дизайн-бука">
           <a tabindex="-1" href="#samples">поля и кнопки</a>
+          <a tabindex="-1" href="#skeletons">скелетоны</a>
+          <a tabindex="-1" href="#group-profile">карточка группы</a>
           <a tabindex="-1" href="#photos">фото, видео и альбомы</a>
           <a tabindex="-1" href="#motion">движение</a>
           <a tabindex="-1" href="#atlas">атлас интерфейса</a>
@@ -329,6 +331,119 @@
             она исчезает до следующего снимка. Оформление задано в
             <code>src/ui/presence.css</code>.
           </p>
+        </section>
+
+        <section id="skeletons" class="chapter" aria-labelledby="skeletons-title">
+          <div class="section-head">
+            <h1 id="skeletons-title">скелетоны</h1>
+            <fieldset class="theme-switch">
+              <legend class="sr">тема скелетонов</legend>
+              <label>
+                <input tabindex="-1" type="radio" name="skeleton-theme" value="light" checked />
+                <span>светлая</span>
+              </label>
+              <label>
+                <input tabindex="-1" type="radio" name="skeleton-theme" value="dark" />
+                <span>тёмная</span>
+              </label>
+            </fieldset>
+          </div>
+          <p class="intro">
+            Показываем, где появятся данные. Сохраняем размеры карточек,
+            отступы, радиусы и расположение элементов готового экрана.
+          </p>
+          <div class="comparison product messenger loading-samples" data-theme="light">
+            <figure class="specimen">
+              <figcaption>мой профиль<small>шапка, данные и настройки</small></figcaption>
+              <div id="loading-owner" class="glass-surface"></div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>профиль собеседника<small>переключай вкладки материалов</small></figcaption>
+              <div id="loading-peer" class="glass-surface"></div>
+            </figure>
+          </div>
+          <h2>короткие списки и карточки</h2>
+          <div class="comparison product loading-samples loading-compact" data-theme="light">
+            <figure class="specimen">
+              <figcaption>поиск в избранном</figcaption>
+              <div id="loading-search" class="glass-surface"></div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>упоминание</figcaption>
+              <div id="loading-mention" class="glass-surface"></div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>кто прочитал</figcaption>
+              <div id="loading-readers" class="glass-surface"></div>
+            </figure>
+          </div>
+          <h2>правила загрузки</h2>
+          <dl class="rule-list">
+            <div>
+              <dt>первое открытие</dt>
+              <dd>Сразу резервируем место под контент. При обычном движении проявляем скелетон через 150 мс, чтобы он не мелькал на быстрых ответах. Кнопка «назад» остаётся доступной.</dd>
+            </div>
+            <div>
+              <dt>данные уже есть</dt>
+              <dd>Оставляем видимыми доступные данные из кэша и обновляем их в фоне. При догрузке добавляем одну строку снизу. Сохраняем позицию прокрутки, вкладки и доступные действия.</dd>
+            </div>
+            <div>
+              <dt>форма</dt>
+              <dd>Для профилей используем <code>ProfileSkeleton</code>. Для материалов и коротких списков используем <code>ContentSkeleton</code>. Медиа занимают сетку 3 × 3, файлы и ссылки повторяют строки списка, поиск показывает текст и дату. Если есть миниатюра, сразу показываем её.</dd>
+            </div>
+            <div>
+              <dt>свет и движение</dt>
+              <dd>Используем <code>ui-skeleton</code> и цвета текущей темы. Мягкий блик движется внутри заглушки, данные плавно проявляются. Сохраняем анимации жидкого стекла у панелей, переключателей и карточек. При уменьшенном движении скелетоны статичны.</dd>
+            </div>
+            <div>
+              <dt>доступность</dt>
+              <dd>На весь блок приходится один <code>role="status"</code> с короткой подписью для экранного диктора. Декоративные части скрыты от него. При ошибке завершаем загрузку и предлагаем повторить запрос. Пустой результат показываем отдельно.</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section id="group-profile" class="chapter" aria-labelledby="group-title">
+          <h1 id="group-title">карточка группы</h1>
+          <p class="intro">
+            В шапке показываем баннер, аватар, название и число участников.
+            Первой открываем вкладку «люди». На телефоне карточка занимает отдельный экран.
+          </p>
+          <div class="group-examples">
+            <figure class="specimen">
+              <img src="images/mobile-panel.webp" alt="шапка, описание и список участников" loading="lazy" />
+              <figcaption>группа на телефоне</figcaption>
+            </figure>
+            <figure class="specimen">
+              <img src="images/transfer.webp" alt="контекстное меню владельца для выбранного участника" loading="lazy" />
+              <figcaption>действия с участником</figcaption>
+            </figure>
+            <figure class="specimen">
+              <img src="images/group-settings.webp" alt="редактирование фото, баннера, названия и описания" loading="lazy" />
+              <figcaption>настройки владельца</figcaption>
+            </figure>
+          </div>
+          <dl class="rule-list">
+            <div>
+              <dt>шапка и описание</dt>
+              <dd>Используем <code>Masthead</code> из профиля. У обложки пропорции 8 к 3, аватар перекрывает её нижний край по центру. Блок «о группе» показываем только с текстом. Сохраняем переносы, ссылки и выделение текста. После трёх строк предлагаем «ещё», при раскрытии плавно меняем высоту через <code>Section</code>.</dd>
+            </div>
+            <div>
+              <dt>состав</dt>
+              <dd>Сверху размещаем «добавить участника». В строках оставляем аватар, имя, ник, доступный статус и отметку владельца. Стрелки, разделители и отдельные рамки не нужны. Нажатие на строку открывает личный чат, на свою строку — избранное. При загрузке подставляем скелетоны на место аватара и имени.</dd>
+            </div>
+            <div>
+              <dt>управление</dt>
+              <dd>Правый клик или удержание пальца открывает <code>ActionMenu</code>. Прокрутка отменяет удержание. После отпускания пальца чат остаётся на месте. Участник может исключить другого участника, кроме владельца. Только владелец видит «передать владение». Выход, исключение и передачу подтверждаем отдельно.</dd>
+            </div>
+            <div>
+              <dt>редактор</dt>
+              <dd>Название меняет любой участник. Описание до 500 символов, аватар и баннер меняет владелец. Используем редакторы профиля с кадрированием, коллекцией, цветами и градиентами по аватару. При смене владельца скрываем исходные фото с областью за кадром.</dd>
+            </div>
+            <div>
+              <dt>жидкое стекло</dt>
+              <dd>Сохраняем перелёт аватара, пружинный выезд панели и стеклянную линзу <code>SegmentedControl</code>. Вкладки «люди», «медиа», «файлы» и «ссылки» закрепляются при прокрутке. Разделы открываются по нажатию и свайпу. Медиа запрашиваем при первом выборе. Системное уменьшение движения отключает декоративные переходы.</dd>
+            </div>
+          </dl>
         </section>
 
         <section id="photos" class="chapter" aria-labelledby="photos-title">

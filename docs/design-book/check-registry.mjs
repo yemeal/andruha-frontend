@@ -250,7 +250,8 @@ export async function check(root = sourceRoot) {
           ([
             "button|@click=openSharedLink|type=button",
             "button|@click=openHeaderPhoto|aria-label=открыть фото или профиль собеседника|class=header-portrait|type=button",
-            "button|@click=ownProfilePane?.back()|aria-label=назад|class=round|type=button",
+            "button|@click=backFromProfile|aria-label=назад|class=round|type=button",
+            "button|@click=loadOwnProfile|class=chat-action|type=button",
           ].includes(node.key) ||
             node.key.includes(
               "@click=ownProfileOpen ? ownProfilePane?.enterEdit()",

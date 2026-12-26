@@ -118,6 +118,18 @@ main {
   outline: none;
   padding: clamp(32px, 5vw, 78px) clamp(24px, 5vw, 82px) 80px;
 }
+.group-examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  align-items: start;
+  gap: 20px;
+  margin: 24px 0;
+}
+.group-examples img {
+  display: block;
+  width: 100%;
+  border-radius: 6.5% / 3%;
+}
 .chapter {
   max-width: 1040px;
   margin: 0 auto;
@@ -284,6 +296,39 @@ p {
   background-size: auto, 560px;
   border-radius: 24px;
   padding: clamp(18px, 2.7vw, 40px);
+}
+.loading-samples {
+  --chat-motion-fast: 120ms;
+  --chat-motion-control: 320ms;
+  --chat-motion-spring: cubic-bezier(0.25, 0.54, 0.36, 1.11);
+  --chat-surface: var(--surface);
+  --chat-field: var(--field);
+  --chat-soft: color-mix(in srgb, var(--ink) 5%, transparent);
+  --line: color-mix(in srgb, var(--ink) 10%, transparent);
+  align-items: start;
+}
+.loading-samples .glass-surface {
+  padding: 12px;
+  min-height: 0;
+  min-width: 0;
+}
+.loading-samples .profile-pane {
+  height: auto;
+  gap: var(--gutter);
+}
+.loading-samples .profile-pane .screen-home {
+  padding: 0;
+}
+.loading-samples .profile-pane .screen-home::after {
+  display: none;
+}
+.loading-samples .segmented-selection {
+  background: var(--chat-glass-sheen), var(--surface);
+  box-shadow: var(--chat-glass-rim);
+}
+.loading-compact {
+  grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
+  align-items: stretch;
 }
 .specimen {
   min-width: 0;

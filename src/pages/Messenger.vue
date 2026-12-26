@@ -93,6 +93,7 @@ import MessageText from "../components/MessageText.vue";
 import MentionPreview from "../components/MentionPreview.vue";
 import ChatAvatar from "../components/ChatAvatar.vue";
 import LoadingRows from "../components/LoadingRows.vue";
+import ContentSkeleton from "../components/ContentSkeleton.vue";
 import ConversationHistoryList from "../components/ConversationHistoryList.vue";
 import MessageAttachment from "../components/MessageAttachment.vue";
 import NewChatDialog from "../components/NewChatDialog.vue";
@@ -104,6 +105,7 @@ import UploadConfirmation from "../components/UploadConfirmation.vue";
 import UploadProgress from "../components/UploadProgress.vue";
 import PhotoAlbum from "../components/PhotoAlbum.vue";
 import ProfilePane from "../components/profile/ProfilePane.vue";
+import ProfileSkeleton from "../components/profile/ProfileSkeleton.vue";
 import FlipTitle from "../components/profile/FlipTitle.vue";
 import { profileTitles } from "../components/profile/titles";
 import ResizeGrip from "../components/profile/ResizeGrip.vue";
@@ -284,6 +286,7 @@ function applyProfileSettings(value: ProfileSettings) {
   });
 }
 const profileLoading = ref(true);
+const profileProblem = ref("");
 const sessionLoading = ref(true);
 const sessionError = ref("");
 const screen = new AbortController();
@@ -876,7 +879,7 @@ function profileAvatar(selection: InfoSelection) {
   return chatInfoSheet.value?.querySelector<HTMLElement>(
     selection.personId
       ? ".profile-card .chat-avatar, .person-portrait .chat-avatar"
-      : ".group-monogram",
+      : ".group-portrait .portrait-photo .chat-avatar",
   );
 }
 
@@ -1085,6 +1088,22 @@ const saveError = ref("");
 const logoutBusy = ref(false);
 const saveBusy = computed(() => !!ownProfilePane.value?.busy);
 
+async function loadOwnProfile() {
+  profileLoading.value = true;
+  profileProblem.value = "";
+  try {
+    const result = await getMyProfile(screen.signal);
+    if (screen.signal.aborted) return;
+    updateProfile(result);
+    void openSharedLink();
+  } catch (cause) {
+    if (!screen.signal.aborted && !messaging.authFailure(cause))
+      profileProblem.value = humanError(cause);
+  } finally {
+    profileLoading.value = false;
+  }
+}
+
 onMounted(async () => {
   try {
     user.value = await getCurrentUser(screen.signal);
@@ -1092,14 +1111,7 @@ onMounted(async () => {
     appearanceSettings.start(user.value.id);
     messaging.start(user.value.id);
     sessionLoading.value = false;
-    try {
-      updateProfile(await getMyProfile(screen.signal));
-      void openSharedLink();
-    } catch (cause) {
-      messaging.authFailure(cause);
-    } finally {
-      profileLoading.value = false;
-    }
+    await loadOwnProfile();
   } catch (cause) {
     if (screen.signal.aborted) return;
     if (
@@ -2166,9 +2178,14 @@ function measureProfileOrigin() {
     };
   }
 }
+function backFromProfile() {
+  if (ownProfilePane.value) ownProfilePane.value.back();
+  else closeOwnProfile();
+}
 function openProfile() {
   if (ownProfileOpen.value) {
-    ownProfilePane.value?.requestClose();
+    if (ownProfilePane.value) ownProfilePane.value.requestClose();
+    else closeOwnProfile();
     return;
   }
   measureProfileOrigin();
@@ -2547,7 +2564,7 @@ function mobileBack() {
   if (popover) return popover.hidePopover();
   if (modal.value) return closeModal();
   if (panel.value) return infoPanel.value?.back();
-  if (ownProfileOpen.value) return ownProfilePane.value?.back();
+  if (ownProfileOpen.value) return backFromProfile();
   if (editing.value) {
     if (!editing.value.busy) stopEdit();
     return;
@@ -2641,7 +2658,7 @@ function onEscape(event: KeyboardEvent) {
           sidebarHeading.value?.contains(event.target))))
   ) {
     event.preventDefault();
-    ownProfilePane.value?.back();
+    backFromProfile();
     return;
   }
   if (menuChat.value) {
@@ -3232,7 +3249,7 @@ function retry() {
       @before-leave="(el) => ((el as HTMLElement).inert = true)"
     >
       <div
-        v-if="ownProfileOpen && profile && user"
+        v-if="ownProfileOpen && user"
         ref="ownProfileSlot"
         class="profile-slot"
         :inert="modalActive || (isCompact && !!panel)"
@@ -3245,7 +3262,27 @@ function retry() {
           '--profile-origin-scale': profileOrigin.scale,
         }"
       >
+        <div v-if="!profile" class="profile-pane" aria-label="мой профиль">
+          <div class="panel-top" aria-hidden="true" />
+          <div class="page-clip">
+            <div class="screen-content screen-home">
+              <ProfileSkeleton v-if="profileLoading" own />
+              <div v-else class="pane-section menu">
+                <p class="form-error" role="alert">{{ profileProblem }}</p>
+                <button
+                  type="button"
+                  class="chat-action"
+                  data-ui-button="secondary"
+                  @click="loadOwnProfile"
+                >
+                  повторить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
         <ProfilePane
+          v-else
           ref="ownProfilePane"
           :heading="sidebarHeading"
           :profile="profile"
@@ -3292,7 +3329,7 @@ function retry() {
             aria-label="назад"
             :inert="!ownProfileOpen"
             :disabled="saveBusy"
-            @click="ownProfilePane?.back()"
+            @click="backFromProfile"
           >
             <ArrowLeft />
           </button>
@@ -3320,7 +3357,7 @@ function retry() {
               :aria-haspopup="ownProfileOpen ? undefined : 'dialog'"
               data-profile-focus="edit"
               :inert="headingActionFolded"
-              :disabled="!ownProfileOpen && loadingList"
+              :disabled="ownProfileOpen ? !profile : loadingList"
               type="button"
               @click="
                 ownProfileOpen ? ownProfilePane?.enterEdit() : (modal = 'find')
@@ -4043,8 +4080,9 @@ function retry() {
             <span>{{ participantName(reader.readerId) }}</span>
           </li>
         </ul>
-        <LoadingRows
+        <ContentSkeleton
           v-if="readers.busy"
+          kind="readers"
           label="загружаем читателей"
           :count="readers.items.size ? 1 : 2"
         />

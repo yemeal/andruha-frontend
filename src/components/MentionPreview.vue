@@ -6,7 +6,7 @@ import { profileName } from "../messaging/presentation";
 import type { ProfileAvatarReader } from "../messaging/profileAvatars";
 import { useProfileLookup } from "../messaging/useProfileLookup";
 import ChatAvatar from "./ChatAvatar.vue";
-import LoadingRows from "./LoadingRows.vue";
+import ContentSkeleton from "./ContentSkeleton.vue";
 import ProfileName from "./ProfileName.vue";
 
 const props = defineProps<{
@@ -177,7 +177,12 @@ watch(
       @pointerenter="cancelTimer"
       @pointerleave="leave"
     >
-      <LoadingRows v-if="busy" label="загружаем профиль" />
+      <ContentSkeleton
+        v-if="busy"
+        kind="mention"
+        :count="1"
+        label="загружаем профиль"
+      />
       <template v-else-if="found">
         <button
           type="button"
@@ -286,9 +291,6 @@ watch(
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
-}
-.mention-preview :deep(.loading-row) {
-  min-block-size: 44px;
 }
 .mention-glass-enter-active {
   transition:

@@ -1,5 +1,6 @@
 import { createApp, h, ref } from "vue";
 import "./mention-demo.js";
+import "./loading-demo.js";
 import {
   failedFrame,
   loadFrame,
