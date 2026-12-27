@@ -20,6 +20,26 @@ function declarations(descriptor, file, aliases) {
     true,
     ts.ScriptKind.TS,
   );
+  // Составные контракты редактора профиля и группы используют локальные
+  // псевдонимы типов, пересечения и объединения с общими свойствами.
+  const aliasesByName = new Map(
+    script.statements
+      .filter(ts.isTypeAliasDeclaration)
+      .map((node) => [node.name.text, node.type]),
+  );
+  function members(type) {
+    if (ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type))
+      return type.types.flatMap(members);
+    if (ts.isParenthesizedTypeNode(type)) return members(type.type);
+    if (ts.isTypeReferenceNode(type)) {
+      const alias = aliasesByName.get(type.typeName.getText(script));
+      if (alias) return members(alias);
+    }
+    if (ts.isTypeLiteralNode(type)) return [...type.members];
+    throw new Error(
+      file + " — неизвестный тип контракта " + type.getText(script),
+    );
+  }
   function visit(node) {
     if (
       ts.isImportDeclaration(node) &&
@@ -45,7 +65,9 @@ function declarations(descriptor, file, aliases) {
       } else if (macro === "defineProps" || macro === "defineEmits") {
         const target = macro === "defineProps" ? props : events;
         const type = node.typeArguments?.[0];
-        const fields = type?.members ?? arg?.properties ?? arg?.elements;
+        const fields = type
+          ? members(type)
+          : (arg?.properties ?? arg?.elements);
         if (!fields)
           throw new Error(
             file + " — добавьте разбор " + macro + " в component-index.mjs",

@@ -508,7 +508,7 @@
   --gutter: clamp(7px, calc(4cqw - 5.6px), 16px);
 }
 .sidebar-heading[data-page="chats"] .panel-top {
-  padding: 17px 18px 0;
+  padding-inline: 18px;
 }
 .sidebar-heading h1 {
   flex: 1;
@@ -624,7 +624,7 @@
 }
 @media (min-width: 1100px) {
   .sidebar-heading[data-page="chats"] .panel-top {
-    padding: 18px 20px 0;
+    padding-inline: 20px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -693,7 +693,7 @@
   }
   .sidebar-heading #sidebar-profile .rail-avatar {
     position: absolute;
-    top: 17px;
+    top: calc(50% - 22px);
     right: 18px;
   }
   @container (max-width: 315px) {
@@ -2319,16 +2319,22 @@ button.chat-summary:active .chat-avatar {
     inset: var(--chat-mobile-inset);
     width: auto;
     margin: 0;
-    padding-bottom: 16px;
+  }
+  .messenger .chat-sidebar .sidebar-page {
+    padding-bottom: 0;
   }
   .messenger {
     --chat-island-inset: 8px;
+    --chat-mobile-bottom: max(
+      calc(var(--chat-island-inset) + 16px),
+      env(safe-area-inset-bottom, 0px)
+    );
     --chat-mobile-inset: max(
         var(--chat-island-inset),
         env(safe-area-inset-top, 0px)
       )
       max(var(--chat-island-inset), env(safe-area-inset-right, 0px))
-      max(var(--chat-island-inset), env(safe-area-inset-bottom, 0px))
+      var(--chat-mobile-bottom)
       max(var(--chat-island-inset), env(safe-area-inset-left, 0px));
     position: fixed;
     inset: var(--chat-viewport-top, 0px) 0 auto;
@@ -2355,10 +2361,6 @@ button.chat-summary:active .chat-avatar {
     --chat-controls-inset: 4px;
     position: absolute;
     inset: var(--chat-mobile-inset);
-    inset-block-end: max(
-      calc(var(--chat-island-inset) + 16px),
-      env(safe-area-inset-bottom, 0px)
-    );
     transform: translateX(calc(100% + var(--chat-island-inset)));
     visibility: hidden;
     transition-delay: 0s;
@@ -2389,7 +2391,7 @@ button.chat-summary:active .chat-avatar {
     position: fixed;
     inset: 0;
   }
-  .messenger :is(.sidebar-header, .conversation-header, .chat-footer) {
+  .messenger :is(.conversation-header, .chat-footer) {
     touch-action: pinch-zoom;
   }
   .messenger :is(.chat-list, .conversation-messages) {
@@ -2400,12 +2402,26 @@ button.chat-summary:active .chat-avatar {
       .conversation-messages,
       .info-toolbar,
       .info-scroll,
-      .chat-list,
       .modal-card,
       .create-body,
       .saved-search-dialog
     ) {
     touch-action: pan-y pinch-zoom;
+  }
+  .messenger
+    :is(
+      .sidebar-heading,
+      .sidebar-page,
+      .sidebar-header,
+      .chat-list,
+      .profile-pane,
+      .profile-pane .screen-content,
+      .profile-pane .peer-scroll
+    ) {
+    touch-action: pan-y;
+  }
+  .messenger .profile-pane :is(input:not([type="range"]), textarea, select) {
+    font-size: 16px;
   }
   .messenger.leaving-chat .chat-main {
     visibility: visible;
@@ -2495,7 +2511,7 @@ button.chat-summary:active .chat-avatar {
     max-width: min(var(--chat-mobile-bubble-width, 86%), 390px);
   }
   .chat-list {
-    padding-bottom: 5px;
+    padding-bottom: 16px;
   }
   .modal-backdrop {
     position: absolute;
@@ -2519,11 +2535,4 @@ button.chat-summary:active .chat-avatar {
   .summary-copy strong {
     font-size: 15px;
   }
-}
-
-.profile-slot .profile-skeleton {
-  block-size: 100%;
-  padding: 84px 18px 12px;
-  overflow: clip;
-  border-radius: inherit;
 }

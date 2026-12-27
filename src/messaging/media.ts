@@ -312,6 +312,10 @@ const uploadErrorDetails: Record<string, string> = {
   "storage.upload_expired": "срок загрузки истёк. попробуй ещё раз.",
   "storage.avatar_dimensions_out_of_range":
     "выбери изображение не больше 4096 × 4096.",
+  "storage.banner_dimensions_out_of_range":
+    "выбери баннер не больше 2048 × 2048.",
+  "storage.banner_animation_out_of_range":
+    "выбери более короткую анимацию или статичное изображение.",
   "storage.media_type_mismatch":
     "содержимое файла не соответствует его формату.",
   "storage.media_type_not_allowed": "тип файла не поддерживается.",

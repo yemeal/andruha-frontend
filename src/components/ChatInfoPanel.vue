@@ -8,28 +8,20 @@ import {
   useId,
   watch,
 } from "vue";
-import {
-  ArrowLeft,
-  ChevronRight,
-  Pencil,
-  UserMinus,
-  KeyRound,
-  X,
-} from "@lucide/vue";
+import { ArrowLeft, UserPlus, Pencil, X } from "@lucide/vue";
 import { ApiError, humanError, type PublicProfile } from "../api";
 import {
-  MAX_GROUP_TITLE_LENGTH,
   MAX_INITIAL_MEMBERS,
   type Dialog,
   type GroupAction,
 } from "../messaging/http";
 import type { createMessagingSession } from "../messaging/session";
-import {
-  AVATAR_ACCEPT,
-  prepareUploads,
-  type Attachment,
-  type MediaUpload,
-} from "../messaging/media";
+import { useMemberMenu, type MemberAction } from "./useMemberMenu";
+import ActionMenu from "./ActionMenu.vue";
+import GroupDescription from "./profile/GroupDescription.vue";
+import GroupEditor from "./profile/GroupEditor.vue";
+import Masthead from "./profile/Masthead.vue";
+import { groupProfile } from "./profile/groupProfile";
 import PresenceLabel from "./PresenceLabel.vue";
 import SharedContent from "./SharedContent.vue";
 import {
@@ -40,15 +32,15 @@ import {
 import ChatAvatar from "./ChatAvatar.vue";
 import ProfileName from "./ProfileName.vue";
 import ProfileLookup from "./ProfileLookup.vue";
-import UploadConfirmation from "./UploadConfirmation.vue";
 import "./profile/profile-layout.css";
 import ProfileCard from "./profile/ProfileCard.vue";
+import ProfileSkeleton from "./profile/ProfileSkeleton.vue";
+import Section from "./profile/Section.vue";
 
 const CONFIRMATION_COPY = {
   transfer: { title: "передать владение?", action: "передать владение" },
   remove: { title: "исключить участника?", action: "исключить" },
   leave: { title: "выйти из группы?", action: "выйти" },
-  avatar: { title: "убрать фото группы?", action: "убрать фото" },
 };
 
 const props = defineProps<{
@@ -67,7 +59,7 @@ const emit = defineEmits<{
   close: [];
   notice: [message: string, kind: "info" | "error"];
 }>();
-type Page = "group" | "person" | "edit" | "invite" | "transfer";
+type Page = "group" | "person" | "edit" | "invite";
 const {
   groups,
   profiles,
@@ -92,9 +84,22 @@ const locked = computed(
 );
 const currentPerson = ref(props.personId);
 const page = ref<Page>(currentPerson.value ? "person" : "group");
-const avatarPicker = ref<HTMLInputElement>();
-const avatarUpload = ref<MediaUpload[]>();
-const avatarError = ref("");
+const editor = ref<InstanceType<typeof GroupEditor>>();
+const roster = ref<HTMLElement>();
+const identity = computed(() => detail.value && groupProfile(detail.value));
+const memberMenu = useMemberMenu(canConfirm, askConfirmation);
+const { menu: menuRoot, target: menuMember, items: menuItems } = memberMenu;
+function openMember(event: MouseEvent, id: string) {
+  if (memberMenu.consumed(event) || props.opening) return;
+  if (id === props.selfId) {
+    const saved = props.messaging.dialogList.value.find(
+      (d) => d.kind === "SAVED",
+    );
+    if (saved) props.messaging.select(saved.dialogId);
+    return;
+  }
+  void props.openChat(id);
+}
 const selectedProfile = ref<PublicProfile>();
 const portraitProfile = computed(
   () =>
@@ -112,15 +117,7 @@ async function copyProfile(value: string, notice: string) {
     emit("notice", "не удалось скопировать", "error");
   }
 }
-const nameInput = ref("");
-const normalized = computed(() => nameInput.value.normalize("NFC").trim());
-const tooLong = computed(
-  () => [...normalized.value].length > MAX_GROUP_TITLE_LENGTH,
-);
 const groupChat = computed(() => props.dialog.kind === "GROUP");
-const isMember = computed(
-  () => !!currentPerson.value && memberIds.value.includes(currentPerson.value),
-);
 const canTransfer = computed(
   () =>
     editable.value &&
@@ -130,19 +127,15 @@ const canTransfer = computed(
 const heading = computed(
   () =>
     ({
-      group: props.dialog.kind === "SAVED" ? "избранное" : "о группе",
+      group: props.dialog.kind === "SAVED" ? "избранное" : "группа",
       person: currentPerson.value === props.selfId ? "твой профиль" : "профиль",
-      edit: "настройки группы",
+      edit: editor.value?.title ?? "редактировать",
       invite: "добавить участника",
-      transfer: "новый владелец",
     })[page.value],
 );
 const pane = ref<HTMLElement>();
 const body = ref<HTMLElement>();
-type ConfirmationAction =
-  | { type: "transfer" | "remove"; userId: string }
-  | { type: "leave" }
-  | { type: "avatar"; objectId: null };
+type ConfirmationAction = MemberAction | { type: "leave" };
 const confirmation = ref<ConfirmationAction>();
 const confirmationDialog = ref<HTMLDialogElement>();
 const confirmationId = useId();
@@ -156,37 +149,30 @@ function label(id: string) {
 function waitingForName(id: string) {
   return !person(id) && props.messaging.profilePending(id);
 }
-function show(next: Page, id?: string) {
-  currentPerson.value = id;
-  if (next === "edit") nameInput.value = title.value;
+function show(next: Page) {
+  memberMenu.dismiss();
   page.value = next;
 }
-function back() {
-  if (page.value === "group" || props.personId || !groupChat.value) {
-    emit("close");
-    return;
-  }
+function returnToGroup() {
   const previous = page.value;
-  const target = currentPerson.value;
-  show(page.value === "transfer" ? "edit" : "group");
-  void nextTick(() => {
-    const origin =
-      target &&
-      Array.from(
-        pane.value?.querySelectorAll<HTMLButtonElement>("[data-member]") ?? [],
-      ).find((button) => button.dataset.member === target);
-    if (origin) origin.focus();
-    else
-      pane.value
-        ?.querySelector<HTMLButtonElement>(`[data-open="${previous}"]`)
-        ?.focus();
-  });
+  show("group");
+  void nextTick(() =>
+    pane.value
+      ?.querySelector<HTMLButtonElement>('[data-open="' + previous + '"]')
+      ?.focus({ preventScroll: true }),
+  );
+}
+function back() {
+  if (menuRoot.value?.isOpen()) return memberMenu.dismiss(true);
+  if (page.value === "edit" && editor.value) return editor.value.back();
+  if (page.value === "invite") return returnToGroup();
+  emit("close");
 }
 defineExpose({ back });
 function onKey(event: KeyboardEvent) {
   if (
     event.key === "Escape" &&
-    !pane.value?.querySelector(".photo-viewer[open]") &&
+    !pane.value?.querySelector("dialog[open]") &&
     !event.defaultPrevented &&
     !confirmation.value
   ) {
@@ -199,18 +185,18 @@ onMounted(() => {
   window.addEventListener("keydown", onKey);
 });
 onUnmounted(() => window.removeEventListener("keydown", onKey));
+watch(page, () => pane.value?.focus({ preventScroll: true }), {
+  flush: "post",
+});
+watch(owner, () => {
+  if (page.value === "edit") returnToGroup();
+});
+watch(roster, () => memberMenu.dismiss());
 watch(
-  page,
-  () => {
-    if (body.value) body.value.scrollTop = 0;
-    pane.value?.focus({ preventScroll: true });
-  },
-  { flush: "post" },
-);
-watch(
-  [body, page, presenceAvailable, () => memberIds.value.join("\n")],
-  ([root, current, available], _previous, onCleanup) => {
-    if (!root || current !== "group" || !groupChat.value || !available) return;
+  [body, page, presenceAvailable, roster, () => memberIds.value.join("\n")],
+  ([root, current, available, list], _previous, onCleanup) => {
+    if (!root || !list || current !== "group" || !groupChat.value || !available)
+      return;
     const dialogId = props.dialog.dialogId;
     const visible = new Set<string>();
     const observer = new IntersectionObserver(
@@ -225,7 +211,7 @@ watch(
       },
       { root, threshold: 0.1 },
     );
-    for (const row of root.querySelectorAll(".roster [data-member]"))
+    for (const row of list.querySelectorAll("[data-member]"))
       observer.observe(row);
     onCleanup(() => {
       observer.disconnect();
@@ -269,81 +255,14 @@ watch(
   },
   { immediate: true },
 );
-watch(canTransfer, (allowed) => {
-  if (!allowed && page.value === "transfer") show("group");
-});
-watch([owner, page], ([id, currentPage]) => {
-  if (id !== props.selfId || currentPage !== "edit") {
-    avatarUpload.value = undefined;
-    avatarError.value = "";
-  }
-});
-
-function chooseGroupAvatar() {
-  avatarPicker.value?.click();
-}
-
-function selectGroupAvatar(event: Event) {
-  const input = event.currentTarget as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  if (!file || locked.value || owner.value !== props.selfId) return;
-  avatarError.value = "";
-  try {
-    avatarUpload.value = prepareUploads([file], "avatar");
-  } catch (cause) {
-    if (cause instanceof Error) avatarError.value = cause.message;
-  }
-}
-
-async function saveGroupAvatar(_caption: string, [attachment]: Attachment[]) {
-  if (owner.value !== props.selfId)
-    throw new Error("настройки группы недоступны.");
-  const saved = await props.messaging.runGroup(
-    props.dialog.dialogId,
-    {
-      type: "avatar",
-      dialogId: props.dialog.dialogId,
-      objectId: attachment.objectId,
-    },
-    avatarUpload.value?.[0].file.slice(
-      0,
-      attachment.sizeBytes,
-      attachment.mediaType,
-    ),
-  );
-  if (!saved)
-    throw new Error(
-      operation.value?.problem?.text ?? "не удалось сохранить фото группы.",
-    );
-  return true;
-}
-
 async function run(action?: GroupAction) {
   const from = page.value;
-  const target = currentPerson.value;
-  if (await props.messaging.runGroup(props.dialog.dialogId, action)) {
-    if (
-      page.value === from &&
-      currentPerson.value === target &&
-      groupChat.value
-    )
-      show("group");
-  }
-}
-function rename() {
   if (
-    editable.value &&
-    !locked.value &&
-    normalized.value &&
-    !tooLong.value &&
-    normalized.value !== title.value
+    (await props.messaging.runGroup(props.dialog.dialogId, action)) &&
+    from === "invite" &&
+    page.value === from
   )
-    void run({
-      type: "rename",
-      dialogId: props.dialog.dialogId,
-      title: normalized.value,
-    });
+    returnToGroup();
 }
 function add(found: PublicProfile) {
   if (
@@ -359,8 +278,6 @@ function add(found: PublicProfile) {
 }
 function canConfirm(action: ConfirmationAction) {
   if (locked.value) return false;
-  if (action.type === "avatar")
-    return owner.value === props.selfId && !!detail.value?.avatarObjectId;
   if (action.type === "leave")
     return !!owner.value && owner.value !== props.selfId;
   const { type, userId } = action;
@@ -396,11 +313,14 @@ function confirmGroupAction() {
   <aside
     ref="pane"
     class="info-pane chat-glass"
-    :class="{ 'profile-pane peer-pane': page === 'person' }"
+    :class="{ 'profile-pane peer-pane': page === 'person' || groupChat }"
     tabindex="-1"
     :aria-label="heading"
   >
-    <header v-if="page === 'person'" class="panel-top sidebar-title">
+    <header
+      v-if="page === 'person' || groupChat"
+      class="panel-top sidebar-title"
+    >
       <button
         data-ui-button="icon"
         type="button"
@@ -408,38 +328,40 @@ function confirmGroupAction() {
         aria-label="назад"
         @click="back"
       >
-        <X class="peer-cross" /><ArrowLeft class="peer-back" />
+        <ArrowLeft v-if="page === 'edit' || page === 'invite'" />
+        <template v-else
+          ><X class="peer-cross" /><ArrowLeft class="peer-back"
+        /></template>
       </button>
-      <h1>{{ heading }}</h1>
+      <h1 :class="{ 'subpage-title': page === 'edit' || page === 'invite' }">
+        {{ heading }}
+      </h1>
+      <button
+        v-if="page === 'group' && editable"
+        tabindex="-1"
+        data-ui-button="icon"
+        type="button"
+        class="round group-edit"
+        aria-label="редактировать группу"
+        data-open="edit"
+        title="редактировать группу"
+        :disabled="locked"
+        @click="show('edit')"
+      >
+        <Pencil :size="18" />
+      </button>
     </header>
     <header v-else class="info-toolbar">
       <button
         tabindex="-1"
         data-ui-button="icon"
         class="info-icon"
-        :aria-label="
-          page === 'group' || personId || !groupChat ? 'закрыть' : 'назад'
-        "
+        aria-label="закрыть"
         @click="back"
       >
-        <X
-          v-if="page === 'group' || personId || !groupChat"
-          :size="20"
-        /><ArrowLeft v-else :size="20" />
+        <X :size="20" />
       </button>
       <h2>{{ heading }}</h2>
-      <button
-        tabindex="-1"
-        data-ui-button="icon"
-        v-if="page === 'group' && editable"
-        class="info-icon"
-        aria-label="редактировать группу"
-        data-open="edit"
-        title="редактировать группу"
-        @click="show('edit')"
-      >
-        <Pencil :size="18" />
-      </button>
     </header>
     <div v-if="operation" class="panel-feedback" aria-live="polite">
       <p v-if="operation.status === 'sending'">сохраняем…</p>
@@ -456,267 +378,279 @@ function confirmGroupAction() {
         повторить действие
       </button>
     </div>
-    <div
-      :key="page"
-      ref="body"
-      class="info-scroll"
-      :class="{ 'peer-scroll': page === 'person' }"
-    >
-      <template v-if="page === 'group' && groupChat">
-        <div :class="['group-portrait', 'tone-' + avatarTone(dialog.dialogId)]">
-          <div class="group-cover" aria-hidden="true">
-            <img src="/group-cover-fox.webp" alt="" />
-          </div>
-          <ChatAvatar
-            class="group-monogram"
-            kind="group"
-            :avatar-object-id="detail?.avatarObjectId"
-            :read-group-avatar="messaging.avatarBlob"
-            :name="title"
-            :identity="dialog.dialogId"
-          />
-          <h3>{{ title }}</h3>
-          <p>{{ memberCount(memberIds.length) }}</p>
-        </div>
-      </template>
-      <SharedContent
-        v-if="page === 'group'"
-        :dialog-id="dialog.dialogId"
-        :messaging="messaging"
-        :viewport="body"
-      />
-      <template v-if="(page === 'group' && groupChat) || page === 'transfer'">
-        <section class="roster" aria-label="участники группы">
-          <div v-if="page === 'group'" class="roster-title">
-            <h3>участники</h3>
-            <button
-              tabindex="-1"
-              data-ui-button="secondary"
-              v-if="memberIds.length <= MAX_INITIAL_MEMBERS"
-              class="invite-button"
-              data-open="invite"
-              :disabled="locked"
-              @click="show('invite')"
-            >
-              добавить
-            </button>
-          </div>
-          <p v-if="listLoading" class="sr-only" role="status">
-            обновляем состав…
-          </p>
-          <div v-if="listProblem">
-            <p class="form-error" role="alert">{{ listProblem.text }}</p>
-            <button
-              tabindex="-1"
-              data-ui-button="secondary"
-              class="chat-action"
-              @click="messaging.refreshList"
-            >
-              обновить состав
-            </button>
-          </div>
-          <ul>
-            <li
-              v-for="id in page === 'transfer'
-                ? memberIds.filter((item) => item !== owner)
-                : memberIds"
-              :key="id"
-            >
-              <button
-                tabindex="-1"
-                class="person-row"
-                :data-member="id"
-                :disabled="page === 'transfer' && locked"
-                @click="
-                  page === 'transfer'
-                    ? askConfirmation({ type: 'transfer', userId: id })
-                    : show('person', id)
-                "
+    <Transition name="group-return">
+      <div
+        v-show="page === 'group' || page === 'person'"
+        ref="body"
+        class="info-scroll"
+        :class="{ 'peer-scroll': page === 'person' || groupChat }"
+        @scroll.passive="memberMenu.dismiss()"
+      >
+        <template v-if="!personId && groupChat">
+          <Section
+            v-if="identity"
+            class="profile-card public-preview group-portrait peer-card"
+            :surface="false"
+            animate-height
+          >
+            <Section class="profile-identity" animate-height>
+              <Masthead
+                :profile="identity"
+                :read-avatar="messaging.groupAvatarBlob"
+                :read-banner="messaging.groupBannerBlob"
+                allow-media-viewer
               >
-                <span
-                  v-if="waitingForName(id)"
-                  class="ui-skeleton avatar-skeleton"
-                  aria-hidden="true"
-                />
-                <ChatAvatar
-                  v-else
-                  :name="label(id)"
-                  :identity="id"
-                  :profile-avatar-key="person(id)?.avatar_key"
-                  :read-profile-avatar="messaging.profileAvatarBlob"
-                />
-                <span class="member-copy">
-                  <strong
-                    ><span
-                      v-if="waitingForName(id)"
-                      class="ui-skeleton name-skeleton"
-                      aria-hidden="true" />
-                    <ProfileName
-                      v-else
-                      :name="label(id)"
-                      :verified="person(id)?.is_verified"
-                  /></strong>
-                  <small v-if="person(id)?.username"
-                    >@{{ person(id)?.username }}</small
+                <template v-if="!identity.banner" #default>
+                  <div
+                    :class="[
+                      'group-cover',
+                      'tone-' + avatarTone(dialog.dialogId),
+                    ]"
+                    aria-hidden="true"
                   >
-                  <small
-                    v-if="
-                      page === 'group' && presenceAvailable && id !== selfId
-                    "
-                    class="member-presence"
+                    <img src="/group-cover-fox.webp" alt="" />
+                  </div>
+                </template>
+                <template #status
+                  ><p class="group-count">
+                    {{ memberCount(memberIds.length) }}
+                  </p></template
+                >
+              </Masthead>
+            </Section>
+            <GroupDescription
+              v-if="detail?.description"
+              :text="detail.description"
+            />
+          </Section>
+          <ProfileSkeleton v-else />
+          <SharedContent
+            class="peer-shared"
+            peer
+            people
+            :dialog-id="dialog.dialogId"
+            :messaging="messaging"
+            :viewport="body"
+          >
+            <template #people>
+              <section
+                ref="roster"
+                class="roster"
+                aria-label="участники группы"
+              >
+                <button
+                  type="button"
+                  tabindex="-1"
+                  v-if="memberIds.length <= MAX_INITIAL_MEMBERS"
+                  class="invite-button"
+                  data-open="invite"
+                  :disabled="locked"
+                  @click="show('invite')"
+                >
+                  <span><UserPlus :size="22" /></span>добавить участника
+                </button>
+                <p v-if="openError" class="form-error" role="alert">
+                  {{ openError }}
+                </p>
+                <p v-if="listLoading" class="sr-only" role="status">
+                  обновляем состав…
+                </p>
+                <div v-if="listProblem">
+                  <p class="form-error" role="alert">{{ listProblem.text }}</p>
+                  <button
+                    tabindex="-1"
+                    data-ui-button="secondary"
+                    class="chat-action"
+                    @click="messaging.refreshList"
                   >
-                    <PresenceLabel
-                      :activity="presenceActivities.get(id)"
-                      :pending="presencePending"
-                      :now="presenceClock"
-                    />
-                  </small>
-                </span>
-                <span v-if="id === owner" class="role-label">владелец</span>
-                <ChevronRight :size="16" class="row-arrow" />
-              </button>
-            </li>
-          </ul>
-        </section>
-        <div
-          v-if="page === 'group' && owner && owner !== selfId"
-          class="panel-actions"
-        >
-          <button
-            tabindex="-1"
-            class="info-action danger"
-            :disabled="locked"
-            @click="askConfirmation({ type: 'leave' })"
-          >
-            выйти из группы
-          </button>
-        </div>
-      </template>
-      <template v-else-if="page === 'person' && currentPerson">
-        <ProfileCard
-          v-if="portraitProfile && !readError"
-          :profile="portraitProfile"
-          :read-avatar="messaging.profileAvatarBlob"
-          :read-banner="messaging.profileBannerBlob"
-          allow-media-viewer
-          @copy="copyProfile"
-        >
-          <template v-if="dialog.kind === 'DIRECT'" #status>
-            <p class="peer-status">
-              <PresenceLabel
-                :activity="presenceActivities.get(currentPerson)"
-                :pending="presencePending"
-                :now="presenceClock"
-              />
-            </p>
-          </template>
-        </ProfileCard>
-        <div v-else-if="!readError" class="person-portrait">
-          <span
-            v-if="reading && !portraitProfile"
-            class="ui-skeleton avatar-skeleton"
-            aria-hidden="true"
-          />
-          <ChatAvatar
-            v-else
-            :name="profileName(portraitProfile, currentPerson)"
-            :identity="currentPerson"
-            :profile-avatar-key="portraitProfile?.avatar_key"
-            :read-profile-avatar="messaging.profileAvatarBlob"
-          />
-          <h3>
-            <span
-              v-if="reading && !portraitProfile"
-              class="ui-skeleton name-skeleton"
-              aria-hidden="true"
-            />
-            <ProfileName
-              v-else
-              :name="profileName(portraitProfile, currentPerson)"
-              :verified="portraitProfile?.is_verified"
-            />
-          </h3>
-          <p v-if="portraitProfile?.username" class="profile-username">
-            @{{ portraitProfile.username }}
-          </p>
-          <p v-if="dialog.kind === 'DIRECT'" class="portrait-presence">
-            <PresenceLabel
-              :activity="presenceActivities.get(currentPerson)"
-              :pending="presencePending"
-              :now="presenceClock"
-            />
-          </p>
-        </div>
-        <div class="profile-details">
-          <p v-if="reading" class="person-bio" role="status">
-            <span class="sr-only">загружаем профиль…</span>
-            <span class="ui-skeleton name-skeleton" aria-hidden="true" /><br />
-            <span class="ui-skeleton preview-skeleton" aria-hidden="true" />
-          </p>
-          <div v-if="readError">
-            <p class="form-error" role="alert">{{ readError }}</p>
-            <button
-              tabindex="-1"
-              data-ui-button="secondary"
-              class="chat-action"
-              @click="readAttempt++"
-            >
-              повторить
-            </button>
-          </div>
-          <button
-            tabindex="-1"
-            data-ui-button="primary"
-            v-if="currentPerson !== selfId && groupChat"
-            class="info-primary"
-            :disabled="opening"
-            @click="openChat(currentPerson)"
-          >
-            написать сообщение
-          </button>
-          <p v-if="openError" class="form-error" role="alert">
-            {{ openError }}
-          </p>
-        </div>
+                    обновить состав
+                  </button>
+                </div>
+                <ul>
+                  <li v-for="id in memberIds" :key="id">
+                    <button
+                      type="button"
+                      tabindex="-1"
+                      class="person-row"
+                      :data-member="id"
+                      :class="{ 'menu-open': menuMember === id }"
+                      :disabled="opening"
+                      :aria-label="
+                        id === selfId
+                          ? 'открыть избранное'
+                          : 'открыть чат с ' + label(id)
+                      "
+                      @contextmenu.prevent="memberMenu.context($event, id)"
+                      @keydown="memberMenu.key($event, id)"
+                      @pointerdown="memberMenu.down($event, id)"
+                      @pointermove="memberMenu.move"
+                      @pointercancel="memberMenu.cancelHold"
+                      @pointerup="memberMenu.cancelHold"
+                      @pointerleave="memberMenu.cancelHold"
+                      @click="openMember($event, id)"
+                    >
+                      <span
+                        v-if="waitingForName(id)"
+                        class="ui-skeleton avatar-skeleton"
+                        aria-hidden="true"
+                      />
+                      <ChatAvatar
+                        v-else
+                        :name="label(id)"
+                        :identity="id"
+                        :profile-avatar-key="person(id)?.avatar_key"
+                        :read-profile-avatar="messaging.profileAvatarBlob"
+                      />
+                      <span class="member-copy">
+                        <strong
+                          ><span
+                            v-if="waitingForName(id)"
+                            class="ui-skeleton name-skeleton"
+                            aria-hidden="true" />
+                          <ProfileName
+                            v-else
+                            :name="label(id)"
+                            :verified="person(id)?.is_verified"
+                        /></strong>
+                        <small v-if="person(id)?.username"
+                          >@{{ person(id)?.username }}</small
+                        >
+                        <small
+                          v-if="
+                            page === 'group' &&
+                            presenceAvailable &&
+                            id !== selfId
+                          "
+                          class="member-presence"
+                        >
+                          <PresenceLabel
+                            :activity="presenceActivities.get(id)"
+                            :pending="presencePending"
+                            :now="presenceClock"
+                          />
+                        </small>
+                      </span>
+                      <span v-if="id === owner" class="role-label"
+                        >владелец</span
+                      >
+                    </button>
+                  </li>
+                </ul>
+              </section>
+              <div
+                v-if="page === 'group' && owner && owner !== selfId"
+                class="panel-actions"
+              >
+                <button
+                  tabindex="-1"
+                  class="info-action danger"
+                  :disabled="locked"
+                  @click="askConfirmation({ type: 'leave' })"
+                >
+                  выйти из группы
+                </button>
+              </div>
+              <p v-else-if="owner === selfId" class="owner-note">
+                {{
+                  canTransfer
+                    ? "чтобы выйти, передай владение через меню участника."
+                    : "чтобы выйти, добавь участника и передай ему владение."
+                }}
+              </p>
+            </template>
+          </SharedContent>
+        </template>
         <SharedContent
-          v-if="dialog.kind === 'DIRECT'"
-          class="peer-shared"
-          peer
+          v-else-if="page === 'group'"
           :dialog-id="dialog.dialogId"
           :messaging="messaging"
           :viewport="body"
         />
-        <div
-          v-if="
-            groupChat &&
-            isMember &&
-            currentPerson !== owner &&
-            currentPerson !== selfId
-          "
-          class="panel-actions"
-        >
-          <button
-            tabindex="-1"
-            v-if="canTransfer"
-            class="info-action"
-            :disabled="locked"
-            @click="
-              askConfirmation({ type: 'transfer', userId: currentPerson })
-            "
+        <template v-else-if="page === 'person' && currentPerson">
+          <Section
+            v-if="!readError"
+            class="peer-card"
+            :surface="false"
+            animate-height
           >
-            <KeyRound :size="18" />передать владение
-          </button>
-          <button
-            tabindex="-1"
-            class="info-action danger"
-            :disabled="locked"
-            @click="askConfirmation({ type: 'remove', userId: currentPerson })"
-          >
-            <UserMinus :size="18" />исключить из группы
-          </button>
-        </div>
-      </template>
-      <div v-else-if="page === 'invite'" class="panel-form">
+            <ProfileCard
+              v-if="portraitProfile"
+              class="person-portrait ui-revealed"
+              :profile="portraitProfile"
+              :read-avatar="messaging.profileAvatarBlob"
+              :read-banner="messaging.profileBannerBlob"
+              allow-media-viewer
+              @copy="copyProfile"
+            >
+              <template v-if="dialog.kind === 'DIRECT'" #status>
+                <p class="peer-status">
+                  <PresenceLabel
+                    :activity="presenceActivities.get(currentPerson)"
+                    :pending="presencePending"
+                    :now="presenceClock"
+                  />
+                </p>
+              </template>
+            </ProfileCard>
+            <ProfileSkeleton v-else-if="reading" />
+          </Section>
+          <div class="profile-details">
+            <div v-if="readError">
+              <p class="form-error" role="alert">{{ readError }}</p>
+              <button
+                tabindex="-1"
+                data-ui-button="secondary"
+                class="chat-action"
+                @click="readAttempt++"
+              >
+                повторить
+              </button>
+            </div>
+            <button
+              tabindex="-1"
+              data-ui-button="primary"
+              v-if="currentPerson !== selfId && groupChat"
+              class="info-primary"
+              :disabled="opening"
+              @click="openChat(currentPerson)"
+            >
+              написать сообщение
+            </button>
+            <p v-if="openError" class="form-error" role="alert">
+              {{ openError }}
+            </p>
+          </div>
+          <SharedContent
+            v-if="dialog.kind === 'DIRECT'"
+            class="peer-shared"
+            peer
+            :dialog-id="dialog.dialogId"
+            :messaging="messaging"
+            :viewport="body"
+          />
+        </template>
+      </div>
+    </Transition>
+    <ActionMenu
+      v-if="groupChat"
+      ref="menuRoot"
+      popover="manual"
+      label="действия с участником"
+      :items="menuItems"
+      @dismiss="memberMenu.dismiss(true)"
+      @toggle="!menuRoot?.isOpen() && memberMenu.dismiss()"
+    />
+    <Transition name="group-enter">
+      <GroupEditor
+        v-if="page === 'edit' && detail"
+        ref="editor"
+        :group="detail"
+        :self-id="selfId"
+        :messaging="messaging"
+        @close="returnToGroup"
+        @notice="(message, kind) => emit('notice', message, kind)"
+      />
+      <div v-else-if="page === 'invite'" class="panel-form group-invite">
         <ProfileLookup
           :find="find"
           :auth-failure="messaging.authFailure"
@@ -729,95 +663,7 @@ function confirmGroupAction() {
           @select="add"
         />
       </div>
-      <template v-else-if="page === 'edit'">
-        <form class="panel-form" @submit.prevent="rename">
-          <label class="field-label"
-            >название группы<input
-              v-model="nameInput"
-              data-ui-field="text"
-              :aria-invalid="tooLong"
-              :aria-describedby="
-                tooLong ? confirmationId + '-title-error' : undefined
-              "
-              required
-              :disabled="locked"
-          /></label>
-          <p
-            v-if="tooLong"
-            :id="confirmationId + '-title-error'"
-            class="ui-field-error"
-            role="alert"
-          >
-            в названии может быть до {{ MAX_GROUP_TITLE_LENGTH }} символов.
-          </p>
-          <button
-            tabindex="-1"
-            data-ui-button="primary"
-            class="info-primary"
-            :disabled="locked || !normalized || tooLong || normalized === title"
-          >
-            сохранить
-          </button>
-        </form>
-        <div v-if="owner === selfId" class="panel-actions">
-          <input
-            ref="avatarPicker"
-            type="file"
-            tabindex="-1"
-            :accept="AVATAR_ACCEPT"
-            hidden
-            @change="selectGroupAvatar"
-          />
-          <button
-            tabindex="-1"
-            data-ui-button="secondary"
-            type="button"
-            class="info-action"
-            :disabled="locked"
-            @click="chooseGroupAvatar"
-          >
-            {{
-              detail?.avatarObjectId
-                ? "сменить фото группы"
-                : "добавить фото группы"
-            }}
-            <ChevronRight :size="16" class="row-arrow" aria-hidden="true" />
-          </button>
-          <button
-            v-if="detail?.avatarObjectId"
-            tabindex="-1"
-            data-ui-button="danger"
-            type="button"
-            class="info-action"
-            :disabled="locked"
-            @click="askConfirmation({ type: 'avatar', objectId: null })"
-          >
-            убрать фото группы
-          </button>
-          <p v-if="avatarError" class="form-error" role="alert">
-            {{ avatarError }}
-          </p>
-        </div>
-        <div v-if="canTransfer" class="panel-actions">
-          <button
-            tabindex="-1"
-            class="info-action"
-            :disabled="locked"
-            @click="show('transfer')"
-            data-open="transfer"
-          >
-            передать владение<ChevronRight :size="16" class="row-arrow" />
-          </button>
-        </div>
-        <p v-if="owner === selfId" class="owner-note">
-          {{
-            canTransfer
-              ? "чтобы выйти, передай владение другому участнику."
-              : "чтобы выйти, добавь участника и передай ему владение."
-          }}
-        </p>
-      </template>
-    </div>
+    </Transition>
     <dialog
       ref="confirmationDialog"
       class="modal-card confirmation-dialog chat-glass"
@@ -835,12 +681,6 @@ function confirmGroupAction() {
         >
           ты потеряешь доступ к переписке в группе
           <strong>«{{ title }}»</strong>.
-        </p>
-        <p
-          v-else-if="confirmation.type === 'avatar'"
-          :id="confirmationId + '-description'"
-        >
-          в списке чатов снова будут инициалы группы.
         </p>
         <p v-else :id="confirmationId + '-description'">
           <strong>{{ label(confirmation.userId) }}</strong>
@@ -881,14 +721,6 @@ function confirmGroupAction() {
         </div>
       </template>
     </dialog>
-    <UploadConfirmation
-      v-if="avatarUpload"
-      :uploads="avatarUpload"
-      :commit="saveGroupAvatar"
-      :auth-failure="messaging.authFailure"
-      avatar
-      @close="avatarUpload = undefined"
-    />
   </aside>
 </template>
 
@@ -945,7 +777,7 @@ function confirmGroupAction() {
   overflow-anchor: none;
   scrollbar-width: none;
 }
-.peer-scroll :deep(.profile-card) {
+.peer-scroll .peer-card {
   margin-bottom: var(--gutter);
 }
 .peer-scroll :deep(.peer-shared) {
@@ -971,11 +803,40 @@ function confirmGroupAction() {
   }
 }
 .group-portrait {
-  margin: 14px 16px 0;
-  padding-bottom: 18px;
+  --face: clamp(94px, 27cqw, 114px);
+}
+.panel-top h1.subpage-title {
+  font-size: min(30px, 7.5cqw);
+}
+.group-invite {
+  overflow: auto;
+  min-height: 0;
+  padding-bottom: max(var(--gutter), env(safe-area-inset-bottom));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .group-return-enter-active,
+  .group-enter-enter-active {
+    transition:
+      transform var(--chat-motion-panel) var(--chat-motion-panel-spring),
+      opacity var(--chat-motion-fast) ease-out;
+  }
+  .group-enter-enter-from {
+    transform: translateX(12%);
+    opacity: 0;
+  }
+  .group-return-enter-from {
+    transform: translateX(-12%);
+    opacity: 0;
+  }
+}
+.group-count {
+  font-size: 14px;
+  line-height: 20px;
+  margin-top: 5px;
+  color: var(--muted);
 }
 .group-cover {
-  height: clamp(110px, 10vw, 154px);
+  height: 100%;
   background: linear-gradient(
     125deg,
     hsl(var(--group-hue) 36% 31%),
@@ -983,7 +844,6 @@ function confirmGroupAction() {
   );
   position: relative;
   overflow: hidden;
-  border-radius: var(--chat-bubble-radius);
   isolation: isolate;
 }
 .group-cover::before {
@@ -1012,12 +872,15 @@ function confirmGroupAction() {
   transform: rotate(-6deg);
   z-index: -1;
 }
+.group-portrait .group-cover img {
+  inset: auto;
+  right: 2%;
+  bottom: -8%;
+}
 .group-cover img {
   position: absolute;
-  height: 116%;
+  height: 88%;
   width: auto;
-  right: 8%;
-  bottom: -18%;
   object-fit: contain;
   transform-origin: 80% 100%;
   animation: cover-fox-in 340ms var(--chat-motion-ease) both;
@@ -1027,86 +890,74 @@ function confirmGroupAction() {
     transform: translate(8px, 6px) scale(0.96);
   }
 }
-.group-portrait .group-monogram {
-  --avatar-size: 64px;
-  margin: -30px 0 8px 8px;
-  position: relative;
-  border: 4px solid var(--chat-surface);
-  box-sizing: content-box;
-}
-.group-portrait h3,
-.person-portrait h3 {
-  color: var(--ink);
-  font-size: 25px;
-  font-weight: 700;
-  line-height: 1.16;
-  letter-spacing: -0.045em;
-  overflow-wrap: anywhere;
-}
-.group-portrait h3,
-.group-portrait > p {
-  margin-inline: 12px;
-}
-.group-portrait > p,
-.person-portrait > p {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
+@media (prefers-reduced-motion: reduce) {
+  .group-cover img {
+    animation: none;
+  }
 }
 .roster {
-  padding: 12px 16px 8px;
-  border-top: 1px solid var(--line);
+  padding: 0 4px 4px;
 }
-.roster-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 8px 4px;
-}
-.roster-title h3 {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-}
-.invite-button {
-  display: inline-flex;
-  align-items: center;
-  border: 0;
-  min-height: 44px;
-  background: transparent;
-  color: var(--violet-dark);
-  font-size: 13px;
-  font-weight: 600;
-}
-.invite-button:hover {
-  text-decoration: underline;
-}
-.roster ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
+.invite-button,
 .person-row,
 .info-action {
   width: 100%;
   display: flex;
   align-items: center;
   gap: 12px;
+  padding: 8px;
+  border-radius: var(--chat-island-radius);
   text-align: left;
   background: transparent;
   border: 0;
   color: var(--ink);
+  min-height: 61px;
 }
-.person-row {
-  min-height: 56px;
-  border-radius: var(--chat-island-radius);
-  padding: 6px 8px;
+.roster .invite-button {
+  color: var(--violet-dark);
+  font-size: 15px;
 }
+.invite-button span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.roster .person-row {
+  line-height: 1.28;
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+}
+.person-row :deep(.chat-avatar),
+.avatar-skeleton {
+  --avatar-size: 44px;
+}
+.avatar-skeleton {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.name-skeleton {
+  width: 44%;
+  height: 14px;
+  border-radius: 7px;
+}
+.person-row.menu-open,
+.invite-button:hover,
 .person-row:hover,
 .info-action:hover {
   background: var(--chat-hover);
+}
+.member-copy strong {
+  overflow: hidden;
+}
+
+.roster ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
 .member-copy {
   min-width: 0;
@@ -1124,73 +975,15 @@ function confirmGroupAction() {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
-.member-presence,
-.portrait-presence {
+.member-presence {
   min-block-size: 1.25em;
 }
 .role-label {
   color: var(--violet-dark);
-  font-size: 11px;
-}
-.row-arrow {
-  flex: none;
-  color: var(--muted);
-}
-.person-portrait {
-  text-align: center;
-  padding: 26px 18px 22px;
-  margin: 4px 14px 0;
-  border-radius: 26px;
-  background:
-    radial-gradient(
-      ellipse at 50% 20%,
-      color-mix(in srgb, var(--violet-dark) 17%, transparent),
-      transparent 78%
-    ),
-    var(--chat-soft);
-}
-.person-portrait .chat-avatar,
-.person-portrait .avatar-skeleton {
-  --avatar-size: clamp(94px, 16dvh, 132px);
-  box-shadow: 0 0 0 4px var(--chat-surface);
-  margin-bottom: 12px;
-}
-.person-portrait h3 :deep(.profile-name > span) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.person-portrait:has(:deep(img.photo-ready)) {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  text-align: start;
-  min-height: clamp(245px, 38dvh, 360px);
-  --ink: #fff;
-  --muted: #f0efff;
-  text-shadow: 0 1px 5px #0f122970;
-}
-.person-portrait:has(:deep(img.photo-ready)) .chat-avatar {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  border-radius: 0;
-  box-shadow: none;
-  z-index: -2;
-}
-.person-portrait:has(:deep(img.photo-ready))::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(transparent 27%, #10112d42 52%, #10112dd9);
+  font-size: 12px;
 }
 .profile-details,
 .panel-form,
@@ -1200,19 +993,6 @@ function confirmGroupAction() {
 .profile-details:empty {
   display: none;
 }
-.person-bio h4 {
-  font-size: 12px;
-  color: var(--muted);
-  font-weight: 500;
-  margin: 0 0 6px;
-}
-.person-bio p {
-  font-size: 15px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.person-bio + .info-primary,
 .panel-form .info-primary {
   margin-top: 20px;
 }
@@ -1225,25 +1005,6 @@ function confirmGroupAction() {
 }
 .info-pane button:disabled {
   opacity: 0.55;
-}
-.panel-form :deep(.lookup-form) {
-  margin-top: 0;
-}
-.panel-form .field-label {
-  margin: 0;
-}
-.panel-actions {
-  border-top: 1px solid var(--line);
-  padding: 8px 16px;
-}
-.info-action {
-  min-height: 48px;
-  padding: 10px 12px;
-  border-radius: var(--ui-control-radius);
-  font-size: 14px;
-}
-.info-action .row-arrow {
-  margin-left: auto;
 }
 .danger {
   color: var(--chat-danger);
@@ -1263,9 +1024,6 @@ function confirmGroupAction() {
 @media (max-width: 780px) {
   .info-pane {
     --chat-glass-tint: 90%;
-  }
-  .group-cover {
-    height: 116px;
   }
   .info-toolbar {
     min-height: 60px;

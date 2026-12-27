@@ -2,7 +2,7 @@
 import SearchField from "./SearchField.vue";
 import { onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { X } from "@lucide/vue";
-import LoadingRows from "./LoadingRows.vue";
+import ContentSkeleton from "./ContentSkeleton.vue";
 import type { Message } from "../messaging/http";
 import type {
   SavedSearchRequest,
@@ -153,8 +153,7 @@ onUnmounted(stopWorker);
       >
         история недоступна. повтори загрузку в чате.
       </p>
-      <LoadingRows v-else-if="!ready" label="загружаем историю" :count="2" />
-      <div v-else-if="failed" class="saved-search-status">
+      <div v-else-if="ready && failed" class="saved-search-status">
         <p role="status">поиск сейчас недоступен.</p>
         <button
           tabindex="-1"
@@ -166,7 +165,12 @@ onUnmounted(stopWorker);
           повторить
         </button>
       </div>
-      <LoadingRows v-else-if="query.trim() && !result" label="ищем сообщения" />
+      <ContentSkeleton
+        v-else-if="!ready || (query.trim() && !result)"
+        kind="search"
+        :label="ready ? 'ищем сообщения' : 'загружаем историю'"
+        :count="2"
+      />
       <p
         v-else-if="result && !result.total"
         class="saved-search-status"
@@ -178,7 +182,10 @@ onUnmounted(stopWorker);
         <p class="sr-only" role="status">
           найдено сообщений: {{ result.total }}
         </p>
-        <ul class="saved-search-results" aria-label="результаты поиска">
+        <ul
+          class="saved-search-results ui-revealed"
+          aria-label="результаты поиска"
+        >
           <li v-for="hit in result.hits" :key="hit.messageId">
             <button
               tabindex="-1"

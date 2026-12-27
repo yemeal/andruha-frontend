@@ -173,7 +173,7 @@ async function verifyContour(page, mobile) {
   await page.locator(".group-portrait").waitFor();
   await page.waitForFunction((s) => s.duration, slide, { timeout: 3000 });
   assert.equal((await slide.jsonValue()).duration, 290);
-  await page.locator(".info-icon[aria-label=закрыть]").click();
+  await page.locator(".info-pane .peer-close").click();
   await page.locator(".info-pane").waitFor({ state: "detached" });
   assert.equal(await page.locator("#message-input").inputValue(), "черновик");
   if (mobile) {
