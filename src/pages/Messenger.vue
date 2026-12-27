@@ -1,12 +1,16 @@
 <script setup lang="ts">
+import SearchField from "../components/SearchField.vue";
+import "../ui/messenger.css";
+import "../ui/chat-bubbles.css";
+import "../ui/presence.css";
+import "../ui/loading.css";
 import {
   computed,
-  defineComponent,
-  h,
   nextTick,
   onMounted,
   onUnmounted,
   reactive,
+  shallowRef,
   ref,
   watch,
 } from "vue";
@@ -38,7 +42,6 @@ import {
   SquarePen,
   Trash2,
   Users,
-  UsersRound,
   X,
 } from "@lucide/vue";
 import {
@@ -68,7 +71,6 @@ import {
   MAX_MESSAGE_LENGTH,
   messagesError,
   newCommandId,
-  type Dialog,
   type GroupAction,
   type MessageReader,
   type Message as ConfirmedMessage,
@@ -78,9 +80,7 @@ import {
   type ReceiptStatus,
 } from "../messaging/session";
 import {
-  attachmentGroups,
   attachmentSummary,
-  microPreviewUrl,
   pastedFiles,
   prepareUploads,
   type MediaUpload,
@@ -88,38 +88,39 @@ import {
 import type { UploadChoice } from "../messaging/uploads";
 import AttachmentPicker from "../components/AttachmentPicker.vue";
 import ActionMenu, { type ActionMenuItem } from "../components/ActionMenu.vue";
-import ChatInfoPanel from "../components/ChatInfoPanel.vue";
+import ChatList from "../components/ChatList.vue";
+import UnreadMenuIcon from "../components/UnreadMenuIcon.vue";
+import { createHistoryWindow, historyIndex } from "../messaging/historyWindow";
+import { useChats, type Chat } from "../messaging/chatList";
+import type InfoComponent from "../components/ChatInfoPanel.vue";
 import MessageText from "../components/MessageText.vue";
 import MentionPreview from "../components/MentionPreview.vue";
 import ChatAvatar from "../components/ChatAvatar.vue";
 import LoadingRows from "../components/LoadingRows.vue";
 import ConversationHistoryList from "../components/ConversationHistoryList.vue";
 import MessageAttachment from "../components/MessageAttachment.vue";
-import NewChatDialog from "../components/NewChatDialog.vue";
 import PresenceLabel from "../components/PresenceLabel.vue";
 import ProfileName from "../components/ProfileName.vue";
-import SavedSearchDialog from "../components/SavedSearchDialog.vue";
 import TypingBubble from "../components/TypingBubble.vue";
-import UploadConfirmation from "../components/UploadConfirmation.vue";
 import UploadProgress from "../components/UploadProgress.vue";
 import PhotoAlbum from "../components/PhotoAlbum.vue";
-import ProfilePane from "../components/profile/ProfilePane.vue";
+import type ProfileComponent from "../components/profile/ProfilePane.vue";
 import FlipTitle from "../components/profile/FlipTitle.vue";
 import { profileTitles } from "../components/profile/titles";
 import ResizeGrip from "../components/profile/ResizeGrip.vue";
-import MediaViewer from "../components/MediaViewer.vue";
-import ToastStack from "../components/ToastStack.vue";
 import {
-  memberCount,
-  profileName,
-  type HistoryMessage,
-} from "../messaging/presentation";
+  MediaViewer,
+  NewChatDialog,
+  SavedSearchDialog,
+  UploadConfirmation,
+} from "../ui/deferredDialogs";
+import ToastStack from "../components/ToastStack.vue";
+import { profileName, type HistoryMessage } from "../messaging/presentation";
 
 const HOLD_MS = 450;
 const HOLD_MOVE_PX = 10;
 const PLACEHOLDER_NOTICE = "пока в разработке...";
 const VISIBLE_HISTORY_SIZE = 80;
-const VIRTUAL_HISTORY_MINIMUM = 4_000;
 const VIRTUAL_WINDOW_MINIMUM = 2 * VISIBLE_HISTORY_SIZE;
 const SCROLL_END_CONTROL_DISTANCE = 72;
 const KEYBOARD_TRANSITION_MS = 500;
@@ -134,39 +135,8 @@ const RECEIPT_LABELS: Record<ReceiptStatus, string> = {
   delivered: "доставлено",
   read: "прочитано",
 };
-const UnreadMenuIcon = defineComponent({
-  props: { size: { type: Number, default: 24 } },
-  setup(props) {
-    return () =>
-      h(
-        "svg",
-        {
-          xmlns: "http://www.w3.org/2000/svg",
-          width: props.size,
-          height: props.size,
-          viewBox: "0 0 24 24",
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": 2,
-          "stroke-linecap": "round",
-          "stroke-linejoin": "round",
-          "aria-hidden": "true",
-        },
-        [
-          h("path", {
-            d: "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
-          }),
-          h("circle", {
-            cx: 12,
-            cy: 12,
-            r: 2.4,
-            fill: "currentColor",
-            stroke: "none",
-          }),
-        ],
-      );
-  },
-});
+const ProfilePane = shallowRef<typeof ProfileComponent>();
+const ChatInfoPanel = shallowRef<typeof InfoComponent>();
 
 const router = useRouter();
 const route = useRoute();
@@ -221,21 +191,6 @@ watch(
     if (user.value) void openSharedLink();
   },
 );
-type Chat = {
-  id: string;
-  name: string;
-  namePending?: boolean;
-  kind: Dialog["kind"];
-  personId?: string;
-  person?: PublicProfile;
-  preview: string;
-  previewImages: { id: string; url: string }[];
-  newCount: number;
-  time?: string;
-  subtitle?: string;
-  group?: boolean;
-  avatarObjectId?: string | null;
-};
 const user = ref<CurrentUser | null>(null);
 const profile = ref<Profile | null>(null);
 const profileSettings = ref<ProfileSettings>();
@@ -251,7 +206,7 @@ const profileOrigin = ref({
 const ownProfileTrigger = ref<HTMLButtonElement>();
 const sidebarSurface = ref<HTMLElement>();
 const ownProfileSlot = ref<HTMLElement>();
-const ownProfilePane = ref<InstanceType<typeof ProfilePane>>();
+const ownProfilePane = ref<InstanceType<typeof ProfileComponent>>();
 const sidebarHeading = ref<HTMLElement>();
 const headingPage = computed(() =>
   ownProfileOpen.value ? (ownProfilePane.value?.page ?? "home") : "chats",
@@ -396,59 +351,13 @@ watch(
 function retryDelay(retryAt = 0) {
   return Math.max(0, Math.ceil((retryAt - retryClock.value) / 1000));
 }
-const timeFormat = new Intl.DateTimeFormat("ru", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
 const activeGroup = computed(() =>
   dialogList.value.find(
     (dialog) => dialog.dialogId === activeId.value && dialog.kind === "GROUP",
   ),
 );
-const chats = computed<Chat[]>(() =>
-  dialogList.value.map((dialog) => {
-    const personId =
-      dialog.kind === "DIRECT"
-        ? dialog.participantIds.find((id) => id !== user.value?.id)
-        : undefined;
-    const person = personId ? messaging.profiles.get(personId) : undefined;
-    const last = dialog.lastMessage;
-    const attached = last?.attachmentIds.map(
-      (id) => last.attachments?.find(({ objectId }) => objectId === id) ?? {},
-    );
-    const previewImages = [];
-    for (const attachment of last?.attachments ?? []) {
-      const url = microPreviewUrl(attachment);
-      if (url) previewImages.push({ id: attachment.objectId, url });
-      if (previewImages.length === 2) break;
-    }
-    return {
-      id: dialog.dialogId,
-      name: dialogName(dialog),
-      namePending: !!personId && !person && messaging.profilePending(personId),
-      kind: dialog.kind,
-      personId,
-      person,
-      preview:
-        last?.text ||
-        (attached && attachmentSummary(attached)) ||
-        (dialog.kind === "GROUP"
-          ? memberCount(dialog.participantIds.length)
-          : ""),
-      previewImages,
-      newCount: messaging.newMessageCount(dialog.dialogId),
-      time: dialog.lastMessage
-        ? timeFormat.format(new Date(dialog.lastMessage.sentAt))
-        : undefined,
-      group: dialog.kind === "GROUP",
-      avatarObjectId: groups.get(dialog.dialogId)?.avatarObjectId,
-      subtitle:
-        dialog.kind === "GROUP"
-          ? memberCount(dialog.participantIds.length)
-          : undefined,
-    };
-  }),
-);
+const search = ref("");
+const { chats, filtered } = useChats(messaging, () => user.value?.id, search);
 const confirmedHistory = computed(() =>
   [...(activeFeed.value?.messages.values() ?? [])].sort(
     (a, b) => a.position - b.position,
@@ -476,35 +385,22 @@ const hasOlderMessages = computed(
     !savedSearchContext.value &&
     (confirmedHistory.value[0]?.position ?? 0) < historyStart.value,
 );
+const windowForHistory = createHistoryWindow(messaging.receiptStatus);
+const confirmedRows = computed(() => {
+  if (!activeFeed.value?.loaded) return [];
+  const context = savedSearchContext.value;
+  return windowForHistory(
+    confirmedHistory.value,
+    user.value?.id,
+    context?.start ?? historyStart.value,
+    context?.end,
+  );
+});
 const messages = computed<HistoryMessage[]>(() => {
   const feed = activeFeed.value;
   if (!feed) return [];
   const context = savedSearchContext.value;
-  const start = context?.start ?? (feed.loaded ? historyStart.value : 0);
-  const confirmed = (feed.loaded ? confirmedHistory.value : [])
-    .filter(
-      (message) =>
-        message.position >= start &&
-        (!context || message.position <= context.end),
-    )
-    .map((message) => ({
-      id: message.messageId,
-      key:
-        message.senderId === user.value?.id && message.clientMessageId
-          ? `send:${message.clientMessageId}`
-          : `message:${message.messageId}`,
-      text: message.text ?? "",
-      mine: message.senderId === user.value?.id,
-      senderId: message.senderId,
-      sentAt: message.sentAt,
-      confirmed: message,
-      groups: attachmentGroups(message.attachmentIds, message.attachments),
-      get receiptStatus() {
-        return message.senderId === user.value?.id
-          ? messaging.receiptStatus(message)
-          : undefined;
-      },
-    }));
+  const confirmed = confirmedRows.value;
   return context
     ? confirmed
     : [
@@ -552,71 +448,19 @@ onUnmounted(() => {
   document.title = previousPageTitle;
 });
 
-function peerProfile(dialog: Dialog) {
-  const peer = dialog.participantIds.find((id) => id !== user.value?.id);
-  return peer ? messaging.profiles.get(peer) : undefined;
-}
 function participantName(id: string) {
   return profileName(
     id === user.value?.id ? profile.value : messaging.profiles.get(id),
     id,
   );
 }
-function dialogName(dialog: Dialog) {
-  if (dialog.kind === "SAVED") return "избранное";
-  if (dialog.kind === "GROUP")
-    return groups.get(dialog.dialogId)?.title ?? "группа";
-  const person = peerProfile(dialog);
-  return person ? profileName(person) : "собеседник";
-}
-const search = ref("");
 const loadingList = computed(
   () =>
     sessionLoading.value ||
     (!chats.value.length && listLoading.value && !chatListProblem.value),
 );
-const filtered = computed(() =>
-  chats.value.filter((chat) =>
-    chat.name.toLowerCase().includes(search.value.trim().toLowerCase()),
-  ),
-);
 const mobileBackButton = ref<HTMLButtonElement>();
 const chatList = ref<HTMLElement>();
-watch(
-  [chatList, filtered, listPresenceAvailable, isMobile, activeId],
-  ([root, rows, available, mobile, active], _, cleanup) => {
-    if (!root || !available || (mobile && active)) {
-      watchListPresence([]);
-      return;
-    }
-    const directs = new Set(
-      rows.filter((row) => row.personId).map((row) => row.id),
-    );
-    if (!directs.size) {
-      watchListPresence([]);
-      return;
-    }
-    const visible = new Set<string>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.dialogId;
-          if (!id) continue;
-          if (entry.isIntersecting) visible.add(id);
-          else visible.delete(id);
-        }
-        watchListPresence([...visible]);
-      },
-      { root },
-    );
-    for (const row of root.querySelectorAll<HTMLElement>("[data-dialog-id]")) {
-      if (row.dataset.dialogId && directs.has(row.dataset.dialogId))
-        observer.observe(row);
-    }
-    cleanup(() => observer.disconnect());
-  },
-  { flush: "post" },
-);
 const newChatButton = ref<HTMLButtonElement>();
 const emptyChatButton = ref<HTMLButtonElement>();
 watch(filtered, async () => {
@@ -704,16 +548,9 @@ const historyList = ref<{
   mountMessage: (messageId: string) => Promise<void>;
   scrollToEnd: (smooth: boolean) => boolean;
 }>();
-const virtualHistory = computed(() => {
-  const feed = activeFeed.value;
-  if (!feed?.loaded || feed.messages.size < VIRTUAL_HISTORY_MINIMUM)
-    return false;
-  const history = confirmedHistory.value;
-  return (
-    history[history.length - VIRTUAL_WINDOW_MINIMUM].position >=
-    historyStart.value
-  );
-});
+const virtualHistory = computed(
+  () => confirmedRows.value.length >= VIRTUAL_WINDOW_MINIMUM,
+);
 const readersDialog = ref<HTMLDialogElement>();
 const readers = ref<{
   message: ConfirmedMessage;
@@ -757,7 +594,7 @@ const liveOpenError = ref("");
 const openRetryAt = ref(0);
 type InfoSelection = { personId?: string; fromHeader: boolean };
 const panel = ref<InfoSelection | null>(null);
-const infoPanel = ref<InstanceType<typeof ChatInfoPanel>>();
+const infoPanel = ref<InstanceType<typeof InfoComponent>>();
 const layoutWidth = ref(window.innerWidth);
 const railWidth = computed(() => (isCompact.value ? 66 : 77));
 const preferredSidebarWidth = ref<number | null>(readSidebarWidth());
@@ -884,6 +721,25 @@ async function updateInfo(next: InfoSelection | null) {
   if (screen.signal.aborted) return;
   const navigation = ++infoNavigation;
   const dialogId = activeId.value;
+  if (next && !ChatInfoPanel.value) {
+    try {
+      ChatInfoPanel.value = (
+        await import("../components/ChatInfoPanel.vue")
+      ).default;
+    } catch {
+      if (navigation === infoNavigation && !screen.signal.aborted)
+        pushToast("не удалось загрузить информацию о чате", "error");
+      return;
+    }
+    if (
+      screen.signal.aborted ||
+      navigation !== infoNavigation ||
+      dialogId !== activeId.value ||
+      modal.value ||
+      ownProfileOpen.value
+    )
+      return;
+  }
   const trigger = panelTrigger;
   const previous = panel.value;
   const history =
@@ -999,11 +855,14 @@ watch(
         if (!activeFeed.value.messages.has(messageId))
           newIncoming.delete(messageId);
       }
-      for (const message of confirmedHistory.value) {
-        if (
-          message.position > lastObservedPosition &&
-          message.senderId !== user.value?.id
-        )
+      const history = confirmedHistory.value;
+      for (
+        let i = history.length - 1;
+        i >= 0 && history[i].position > lastObservedPosition;
+        i--
+      ) {
+        const message = history[i];
+        if (message.senderId !== user.value?.id)
           newIncoming.add(message.messageId);
       }
     }
@@ -1092,14 +951,7 @@ onMounted(async () => {
     appearanceSettings.start(user.value.id);
     messaging.start(user.value.id);
     sessionLoading.value = false;
-    try {
-      updateProfile(await getMyProfile(screen.signal));
-      void openSharedLink();
-    } catch (cause) {
-      messaging.authFailure(cause);
-    } finally {
-      profileLoading.value = false;
-    }
+    await loadProfile();
   } catch (cause) {
     if (screen.signal.aborted) return;
     if (
@@ -2068,15 +1920,13 @@ async function showOlderMessages() {
   const id = activeId.value;
   if (!id || !viewport) return;
   const history = confirmedHistory.value;
-  const older = history.filter(
-    (message) => message.position < historyStart.value,
-  );
-  if (!older.length) return;
+  const first = historyIndex(history, historyStart.value);
+  if (!first) return;
   const position = historyPosition(viewport);
   followHistoryEnd = false;
   historyStarts.set(
     id,
-    older[Math.max(0, older.length - VISIBLE_HISTORY_SIZE)].position,
+    history[Math.max(0, first - VISIBLE_HISTORY_SIZE)].position,
   );
   await nextTick();
   if (id === activeId.value) {
@@ -2135,6 +1985,10 @@ async function returnFromSavedSearch() {
   viewport.focus({ preventScroll: true });
 }
 
+function backFromProfile() {
+  if (ownProfilePane.value) ownProfilePane.value.back();
+  else closeOwnProfile();
+}
 function closeOwnProfile() {
   measureProfileOrigin();
   cancelAppearanceDraft();
@@ -2166,10 +2020,48 @@ function measureProfileOrigin() {
     };
   }
 }
-function openProfile() {
+async function loadProfile() {
+  profileLoading.value = true;
+  try {
+    const data = await getMyProfile(screen.signal);
+    if (screen.signal.aborted) return;
+    updateProfile(data);
+    void openSharedLink();
+  } catch (cause) {
+    messaging.authFailure(cause);
+    if (ownProfileOpen.value) closeOwnProfile();
+    if (!screen.signal.aborted)
+      pushToast("не удалось загрузить профиль", "error");
+  } finally {
+    profileLoading.value = false;
+  }
+}
+async function openProfile() {
   if (ownProfileOpen.value) {
-    ownProfilePane.value?.requestClose();
+    if (ownProfilePane.value) ownProfilePane.value.requestClose();
+    else closeOwnProfile();
     return;
+  }
+  if (!profile.value && !profileLoading.value) void loadProfile();
+  if (!ProfilePane.value) {
+    const navigation = chatNavigation;
+    try {
+      ProfilePane.value = (
+        await import("../components/profile/ProfilePane.vue")
+      ).default;
+    } catch {
+      if (!screen.signal.aborted)
+        pushToast("не удалось загрузить профиль", "error");
+      return;
+    }
+    if (
+      screen.signal.aborted ||
+      navigation !== chatNavigation ||
+      (!profile.value && !profileLoading.value) ||
+      modal.value ||
+      ownProfileOpen.value
+    )
+      return;
   }
   measureProfileOrigin();
   saveError.value = "";
@@ -2499,20 +2391,6 @@ function onChatListKey(event: KeyboardEvent) {
     composerInput.value.focus({ preventScroll: true });
     return;
   }
-  if (!(event.currentTarget instanceof HTMLElement)) return;
-  const rows = Array.from(
-    event.currentTarget.querySelectorAll<HTMLButtonElement>(".chat-item"),
-  );
-  const index = rows.indexOf(row);
-  const next = {
-    ArrowDown: Math.min(index + 1, rows.length - 1),
-    ArrowUp: Math.max(index - 1, 0),
-    Home: 0,
-    End: rows.length - 1,
-  }[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  rows[next]?.focus();
 }
 
 function openAttachmentMenu() {
@@ -2547,7 +2425,7 @@ function mobileBack() {
   if (popover) return popover.hidePopover();
   if (modal.value) return closeModal();
   if (panel.value) return infoPanel.value?.back();
-  if (ownProfileOpen.value) return ownProfilePane.value?.back();
+  if (ownProfileOpen.value) return backFromProfile();
   if (editing.value) {
     if (!editing.value.busy) stopEdit();
     return;
@@ -2641,7 +2519,7 @@ function onEscape(event: KeyboardEvent) {
           sidebarHeading.value?.contains(event.target))))
   ) {
     event.preventDefault();
-    ownProfilePane.value?.back();
+    backFromProfile();
     return;
   }
   if (menuChat.value) {
@@ -3019,19 +2897,14 @@ function retry() {
       <div class="sidebar-page" :inert="ownProfileOpen">
         <div class="sidebar-header">
           <div class="sidebar-title sidebar-title-space" aria-hidden="true" />
-          <label
+          <SearchField
             v-if="chats.length || loadingList"
-            class="chat-search"
-            data-ui-field="search"
-          >
-            <Search :size="18" aria-hidden="true" />
-            <span class="sr-only">поиск по чатам</span>
-            <input
-              v-model="search"
-              :disabled="loadingList"
-              placeholder="поиск по чатам"
-            />
-          </label>
+            field-class="chat-search"
+            v-model="search"
+            :disabled="loadingList"
+            label="поиск по чатам"
+            placeholder="поиск по чатам"
+          />
           <p
             v-if="!modal && !panel && liveOpenError"
             class="form-error"
@@ -3103,124 +2976,24 @@ function retry() {
           >
             <LoaderCircle :size="15" aria-hidden="true" />{{ chatProgress }}
           </div>
-          <TransitionGroup
-            :move-class="
-              !search.trim() && (!isMobile || !activeId)
-                ? 'chat-item-move'
-                : undefined
-            "
-          >
-            <button
-              v-for="chat in filtered"
-              :key="chat.id"
-              :data-dialog-id="chat.id"
-              :class="['chat-item', { active: activeId === chat.id }]"
-              tabindex="-1"
-              :aria-current="activeId === chat.id ? 'true' : undefined"
-              :aria-busy="chat.namePending || undefined"
-              :aria-keyshortcuts="
-                !isMobile ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined
-              "
-              @click="selectChat(chat.id, $event)"
-              @pointerdown.capture.passive="startChatHold($event, chat)"
-              @pointermove.passive="moveChatHold"
-              @pointerup.passive="cancelChatHold"
-              @pointercancel.passive="cancelChatHold"
-              @pointerleave.passive="cancelChatHold"
-              @contextmenu="showChatContextMenu($event, chat)"
-            >
-              <span
-                v-if="chat.namePending"
-                class="ui-skeleton avatar-skeleton"
-                aria-hidden="true"
-              />
-              <ChatAvatar
-                v-else
-                :name="chat.name"
-                :identity="chat.personId ?? chat.id"
-                :kind="
-                  chat.kind === 'GROUP'
-                    ? 'group'
-                    : chat.kind === 'SAVED'
-                      ? 'saved'
-                      : undefined
-                "
-                :profile-avatar-key="chat.person?.avatar_key"
-                :profile-user-id="chat.personId"
-                :read-profile-avatar="messaging.profileAvatarBlob"
-                :avatar-object-id="chat.avatarObjectId"
-                :read-group-avatar="messaging.avatarBlob"
-                :online="!!chat.personId && onlinePeers.has(chat.personId)"
-              />
-              <span
-                v-if="chat.personId && onlinePeers.has(chat.personId)"
-                class="sr-only"
-                >в сети</span
-              >
-              <span class="chat-item-copy"
-                ><span class="chat-item-top"
-                  ><strong>
-                    <UsersRound
-                      v-if="chat.kind === 'GROUP' && !chat.namePending"
-                      class="chat-group-icon"
-                      :size="15"
-                      role="img"
-                      aria-label="группа"
-                    />
-                    <span
-                      v-if="chat.namePending"
-                      class="ui-skeleton name-skeleton"
-                      aria-hidden="true"
-                    ></span>
-                    <ProfileName
-                      v-else
-                      :name="chat.name"
-                      :verified="chat.person?.is_verified"
-                    /> </strong
-                  ><small v-if="chat.time">{{ chat.time }}</small></span
-                ><span
-                  v-if="
-                    (chat.kind === 'DIRECT' && typingUsers.has(chat.id)) ||
-                    chat.preview ||
-                    chat.newCount
-                  "
-                  class="chat-item-bottom"
-                >
-                  <span
-                    v-if="chat.kind === 'DIRECT' && typingUsers.has(chat.id)"
-                    class="chat-item-preview typing-list-label"
-                    >пишет<span class="typing-list-dots" aria-hidden="true"
-                      >...</span
-                    ></span
-                  >
-                  <template v-else>
-                    <span
-                      v-if="chat.previewImages.length"
-                      class="chat-item-media"
-                      aria-hidden="true"
-                    >
-                      <img
-                        v-for="item in chat.previewImages"
-                        :key="item.id"
-                        :src="item.url"
-                        alt=""
-                        decoding="async"
-                        loading="lazy"
-                        draggable="false"
-                      />
-                    </span>
-                    <span class="chat-item-preview">{{ chat.preview }}</span>
-                  </template>
-                  <span
-                    v-if="chat.newCount"
-                    class="chat-item-count"
-                    :aria-label="`новых сообщений: ${chat.newCount}`"
-                    >{{ chat.newCount > 999 ? "999+" : chat.newCount }}</span
-                  >
-                </span></span
-              >
-            </button>
-          </TransitionGroup>
+          <ChatList
+            :chats="filtered"
+            :viewport="chatList"
+            :active-id="activeId"
+            :is-mobile="isMobile"
+            :search="search"
+            :track-presence="listPresenceAvailable"
+            :online="onlinePeers"
+            :typing="typingUsers"
+            :read-profile-avatar="messaging.profileAvatarBlob"
+            :read-group-avatar="messaging.avatarBlob"
+            @visible="watchListPresence"
+            @select="selectChat"
+            @hold="startChatHold"
+            @move="moveChatHold"
+            @cancel="cancelChatHold"
+            @menu="showChatContextMenu"
+          />
           <p v-if="!filtered.length && chats.length" class="no-results">
             чаты не найдены.
           </p>
@@ -3232,7 +3005,7 @@ function retry() {
       @before-leave="(el) => ((el as HTMLElement).inert = true)"
     >
       <div
-        v-if="ownProfileOpen && profile && user"
+        v-if="ownProfileOpen && user"
         ref="ownProfileSlot"
         class="profile-slot"
         :inert="modalActive || (isCompact && !!panel)"
@@ -3245,7 +3018,14 @@ function retry() {
           '--profile-origin-scale': profileOrigin.scale,
         }"
       >
+        <LoadingRows
+          v-if="!profile"
+          class="profile-skeleton chat-glass"
+          label="загружаем профиль"
+          :count="6"
+        />
         <ProfilePane
+          v-else
           ref="ownProfilePane"
           :heading="sidebarHeading"
           :profile="profile"
@@ -3292,7 +3072,7 @@ function retry() {
             aria-label="назад"
             :inert="!ownProfileOpen"
             :disabled="saveBusy"
-            @click="ownProfilePane?.back()"
+            @click="backFromProfile"
           >
             <ArrowLeft />
           </button>
@@ -3320,7 +3100,7 @@ function retry() {
               :aria-haspopup="ownProfileOpen ? undefined : 'dialog'"
               data-profile-focus="edit"
               :inert="headingActionFolded"
-              :disabled="!ownProfileOpen && loadingList"
+              :disabled="ownProfileOpen ? !profile : loadingList"
               type="button"
               @click="
                 ownProfileOpen ? ownProfilePane?.enterEdit() : (modal = 'find')
@@ -3412,7 +3192,7 @@ function retry() {
                 :name="activeChat.name"
                 :identity="activeChat.personId ?? activeChat.id"
                 :kind="
-                  activeChat.group
+                  activeChat.kind === 'GROUP'
                     ? 'group'
                     : activeChat.kind === 'SAVED'
                       ? 'saved'
@@ -3551,7 +3331,9 @@ function retry() {
                   {
                     mine: message.mine,
                     'group-incoming':
-                      activeChat.group && message.senderId && !message.mine,
+                      activeChat.kind === 'GROUP' &&
+                      message.senderId &&
+                      !message.mine,
                     'run-continued': !startsRun,
                     'run-continues': !endsRun,
                     'menu-open': menuMessage?.messageId === message.id,
@@ -3576,7 +3358,11 @@ function retry() {
               >
                 <button
                   tabindex="-1"
-                  v-if="activeChat.group && message.senderId && !message.mine"
+                  v-if="
+                    activeChat.kind === 'GROUP' &&
+                    message.senderId &&
+                    !message.mine
+                  "
                   class="sender-avatar"
                   :class="{ 'sender-avatar-continued': !endsRun }"
                   :aria-label="'профиль: ' + participantName(message.senderId)"
@@ -3608,7 +3394,11 @@ function retry() {
                   @keydown="showKeyboardMenu($event, message.confirmed)"
                 >
                   <span
-                    v-if="activeChat.group && message.senderId && !message.mine"
+                    v-if="
+                      activeChat.kind === 'GROUP' &&
+                      message.senderId &&
+                      !message.mine
+                    "
                     class="message-author"
                     :class="{ 'sr-only': !startsRun }"
                   >

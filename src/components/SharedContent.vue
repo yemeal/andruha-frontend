@@ -36,7 +36,7 @@ import {
 import SharedTile from "./SharedTile.vue";
 import MessageAttachment from "./MessageAttachment.vue";
 import SegmentedControl from "./SegmentedControl.vue";
-import MediaViewer from "./MediaViewer.vue";
+import { MediaViewer } from "../ui/deferredDialogs";
 
 const props = defineProps<{
   dialogId: string;
@@ -428,6 +428,9 @@ function syncOrigin(
         image?.src ||
         undefined;
 }
+function refreshPoster(element: HTMLButtonElement) {
+  if (element === thumbnail.value) syncOrigin(element);
+}
 watch(rows, () => syncOrigin(), { flush: "post" });
 watch(mediaItems, (items) => {
   const item = viewing.value;
@@ -564,6 +567,7 @@ function closeMedia(restoreFocus = true) {
                   :messaging="messaging"
                   :keyboard="peer"
                   @open="openMedia(item, $event)"
+                  @ready="refreshPoster"
                 />
                 <MessageAttachment
                   v-else-if="item.objectId"

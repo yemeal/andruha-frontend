@@ -62,7 +62,7 @@ import ProfileCard from "./ProfileCard.vue";
 import Appearance from "./Appearance.vue";
 import Section from "./Section.vue";
 import ChatAvatar from "../ChatAvatar.vue";
-import MediaViewer from "../MediaViewer.vue";
+import { MediaViewer } from "../../ui/deferredDialogs";
 import PresenceLabel from "../PresenceLabel.vue";
 import type { PresenceActivity } from "../../messaging/presence";
 import type { ToastKind } from "../../ui/toasts";

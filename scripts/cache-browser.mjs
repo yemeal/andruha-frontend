@@ -2,7 +2,7 @@ import { journalSocket } from "./journal-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
-import { preview, transformWithEsbuild } from "vite";
+import { preview, transformWithOxc } from "vite";
 
 // Реальные IndexedDB, компоненты и перезагрузки. Сеть ограничена локальными ответами.
 const server = await preview({
@@ -63,10 +63,7 @@ let browser;
 async function checkMediaLimits() {
   const page = await browser.newPage();
   const file = "src/messaging/browserCache.ts";
-  const { code } = await transformWithEsbuild(
-    await readFile(file, "utf8"),
-    file,
-  );
+  const { code } = await transformWithOxc(await readFile(file, "utf8"), file);
   await page.route("**/*", (route) =>
     route.request().url() === origin + "cache.js"
       ? route.fulfill({ contentType: "text/javascript", body: code })
@@ -358,7 +355,13 @@ try {
   await openGroup();
   assert.equal(counts.bytes, 5);
   await page.getByLabel("открыть свой профиль").click();
-  await page.locator(".logout-button").click();
+  await page.locator(".logout-section").waitFor();
+  // Отодвигаем замороженные часы от момента регистрации обработчиков Vue.
+  await page.clock.setFixedTime(new Date(Date.now() + 7 * 60_000));
+  await page.getByRole("button", { name: "выйти из аккаунта" }).click();
+  await page.locator(".profile-pane dialog[open]").waitFor();
+  await page.clock.setFixedTime(new Date(Date.now() + 8 * 60_000));
+  await page.getByRole("button", { name: "выйти", exact: true }).click();
   await page.waitForURL(origin);
   await page.goto(origin + "app");
   await openGroup();

@@ -11,7 +11,7 @@ import {
 import { photoLayout } from "../messaging/photoLayout";
 import { activeViewer } from "../ui/mediaTransition";
 import VideoPreview from "./VideoPreview.vue";
-import MediaViewer from "./MediaViewer.vue";
+import { MediaViewer } from "../ui/deferredDialogs";
 import {
   microPreviewUrl,
   type Attachment,

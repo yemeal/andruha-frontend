@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import SearchField from "./SearchField.vue";
 import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
-import { ArrowRight, Check, Plus, Search, Users, X } from "@lucide/vue";
+import { ArrowRight, Check, Plus, Users, X } from "@lucide/vue";
 import { ApiError, humanError, type PublicProfile } from "../api";
 import { MAX_GROUP_TITLE_LENGTH, MAX_INITIAL_MEMBERS } from "../messaging/http";
 import type { GroupOperation } from "../messaging/session";
@@ -48,7 +49,7 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let modeResize: Animation | undefined;
 let modeEntrance: Animation | undefined;
 const titleField = ref<HTMLInputElement>();
-const searchField = ref<HTMLInputElement>();
+const searchField = ref<InstanceType<typeof SearchField>>();
 const group = computed(() => props.mode === "create");
 const sending = computed(() => props.operation?.status === "sending");
 const retry = computed(() => props.operation?.status === "retry");
@@ -318,18 +319,17 @@ watch(
               </button>
             </li>
           </ul>
-          <div class="recipient-search" data-ui-field="search">
-            <Search :size="18" aria-hidden="true" />
-            <input
-              :id="id + '-search'"
-              ref="searchField"
-              v-model="query"
-              autocapitalize="none"
-              autocomplete="off"
-              spellcheck="false"
-              :disabled="locked"
-              @keydown.enter.prevent="findNow"
-            />
+          <SearchField
+            field-class="recipient-search"
+            :id="id + '-search'"
+            ref="searchField"
+            v-model="query"
+            autocapitalize="none"
+            autocomplete="off"
+            spellcheck="false"
+            :disabled="locked"
+            @keydown.enter.prevent="findNow"
+          >
             <button
               tabindex="-1"
               v-if="query"
@@ -344,7 +344,7 @@ watch(
             >
               <X :size="16" />
             </button>
-          </div>
+          </SearchField>
           <p v-if="failure && !missing" class="create-error" role="alert">
             {{ humanError(failure) }}
             <button
@@ -597,9 +597,6 @@ watch(
 .create-footer span {
   font-size: 13px;
   color: var(--dim);
-}
-.recipient-search > svg {
-  flex: none;
 }
 .choose-people h3 {
   margin: 20px 0 6px;

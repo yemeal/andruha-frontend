@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import SearchField from "./SearchField.vue";
 import { onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { Search, X } from "@lucide/vue";
+import { X } from "@lucide/vue";
 import LoadingRows from "./LoadingRows.vue";
 import type { Message } from "../messaging/http";
 import type {
@@ -134,18 +135,16 @@ onUnmounted(stopWorker);
         role="search"
         @submit.prevent="selectFirst"
       >
-        <label class="saved-search-field" data-ui-field="search">
-          <Search :size="18" aria-hidden="true" />
-          <span class="sr-only">текст сообщения</span>
-          <input
-            v-model="query"
-            type="search"
-            placeholder="текст сообщения"
-            maxlength="120"
-            autocomplete="off"
-            autofocus
-          />
-        </label>
+        <SearchField
+          field-class="saved-search-field"
+          v-model="query"
+          type="search"
+          label="текст сообщения"
+          placeholder="текст сообщения"
+          maxlength="120"
+          autocomplete="off"
+          autofocus
+        />
       </form>
       <p
         v-if="historyProblem && !ready"
@@ -248,9 +247,6 @@ onUnmounted(stopWorker);
   color: var(--violet-dark);
   background: var(--chat-glass-sheen), var(--chat-field);
   box-shadow: var(--chat-glass-rim);
-}
-.saved-search-field svg {
-  flex: none;
 }
 .saved-search-status {
   margin: 0;

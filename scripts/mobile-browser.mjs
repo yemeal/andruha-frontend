@@ -108,7 +108,17 @@ const replies = {
   "/api/v1/profiles/me": self,
   "/api/v1/profiles/batch": [person],
   ["/api/v1/profiles/" + peer]: person,
-  "/api/v1/settings/me": { user_id: user, theme: "system", version: 1 },
+  "/api/v1/settings/me": {
+    user_id: user,
+    theme: "system",
+    version: 1,
+    chat_background: "auto",
+    privacy: {
+      who_can_see_avatar: "ALL",
+      who_can_see_bio: "ALL",
+      who_can_find_by_username: "ALL",
+    },
+  },
   [dialogs]: { items: cards, nextCursor: null },
 };
 for (const card of cards) {
@@ -163,6 +173,8 @@ try {
     const url = new URL(route.request().url());
     if (url.origin !== new URL(origin).origin) return route.abort();
     const path = url.pathname;
+    if (path.endsWith("/shared"))
+      return route.fulfill({ json: { items: [], nextCursor: null } });
     if (path.endsWith("/download"))
       return route.fulfill({
         json: { url: origin + "art/fox-front.webp", expiresAt: date },
@@ -414,29 +426,30 @@ try {
   await visible(".profile-skeleton");
   await shot("02-profile-loading");
   const profileHeight = async () =>
-    Math.round(
-      (await find(".modal-backdrop .modal-card").boundingBox()).height,
-    );
+    Math.round((await find(".profile-slot").boundingBox()).height);
   const placeholderHeight = await profileHeight();
   showProfile();
-  await visible(".profile-form");
+  await visible(".profile-pane .screen-home");
   assert.ok(
     Math.abs(placeholderHeight - (await profileHeight())) <= 6,
     "высота профиля при загрузке",
   );
+  await tap(button("изменить профиль"));
   assert.equal(
-    await find(".profile-form input[type=text],.profile-form input:not([type])")
-      .first()
-      .inputValue(),
+    await page.getByLabel("имя", { exact: true }).inputValue(),
     self.display_name,
   );
+  await tap(".sidebar-heading .heading-back button");
+  await visible(".screen-home");
+  await tap(button("оформление"));
+  await visible(".screen-appearance");
   const dark = page.getByRole("radio", { name: "тёмная" });
   const light = page.getByRole("radio", { name: "светлая" });
   await tap(dark);
   await visible(".is-appearance-transition");
   assert.ok(await light.isDisabled());
   const surface = () =>
-    find(".modal-backdrop .modal-card").evaluate(
+    find("main.messenger").evaluate(
       (el) => getComputedStyle(el).backgroundColor,
     );
   assert.match(await surface(), /^rgb\(/);
@@ -459,7 +472,10 @@ try {
   assert.match(await surface(), /^rgb\(/);
   await shot("03-theme");
   await swipe(50, 160);
-  await gone(".modal-backdrop");
+  await tap(button("не сохранять"));
+  await visible(".screen-home");
+  await tap(".sidebar-heading .heading-back button");
+  await gone(".profile-slot");
   await visible('main[data-theme="light"]');
   await shot("04-chats");
   await checkScrollBoundary(".chat-list");
@@ -526,7 +542,7 @@ try {
   await swipe(field.x + 12, field.y + 10, 146, 0, { hold: true });
   assert.equal(await find("#message-input").inputValue(), "черновик");
   await tap(".chat-summary");
-  await visible(".person-portrait");
+  await visible(".peer-pane .profile-card");
   await shot("07-person");
   await page.goBack();
   await gone(".info-pane");
@@ -625,7 +641,7 @@ try {
   await visible(".group-portrait");
   await shot("08-group");
   await tap('[data-member="' + peer + '"]');
-  await visible(".person-portrait");
+  await visible(".peer-pane .profile-card");
   await swipe();
   await visible(".group-portrait");
   await tap(".invite-button");
@@ -711,8 +727,8 @@ try {
     await visible(".chat-item");
   }
   await tap(button("открыть свой профиль"));
-  await visible(".profile-form");
-  await tap(".logout-button");
+  await tap(button("выйти из аккаунта"));
+  await tap(button("выйти"));
   await visible(".header-login");
   await page.setViewportSize({ width: 393, height: 852 });
   const gameCard = find(".dialogue-card");

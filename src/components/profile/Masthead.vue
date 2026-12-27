@@ -9,7 +9,7 @@ import type {
 } from "../../messaging/profileAvatars";
 import ChatAvatar from "../ChatAvatar.vue";
 import ProfileName from "../ProfileName.vue";
-import MediaViewer from "../MediaViewer.vue";
+import { MediaViewer } from "../../ui/deferredDialogs";
 import { useProfilePhotoViewer } from "../../ui/profilePhotoViewer";
 import { backgroundCss, BANNERS } from "./background.ts";
 

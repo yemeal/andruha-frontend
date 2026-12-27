@@ -701,7 +701,7 @@ function showInventory() {
     ...found.map(([file, line, tag, kind, label, photo]) => {
       const row = make("tr"),
         name = make("td");
-      if (photo === "#photos") {
+      if (["#photos", "#mentions", "#components"].includes(photo)) {
         const link = make("a", label);
         link.href = photo;
         link.tabIndex = -1;
@@ -727,16 +727,43 @@ function showInventory() {
 byId("inventory-search").addEventListener("input", showInventory);
 byId("inventory-kind").addEventListener("change", showInventory);
 showInventory();
-for (const [component, uses] of componentUses) {
-  const owners = [...new Set(uses.map(([file]) => file.split("/").pop()))];
-  const row = make("tr");
-  row.append(
-    make("td", component),
-    make("td", String(uses.length)),
-    make("td", owners.join(", ")),
+function showComponents() {
+  const query = byId("component-search").value.trim().toLowerCase();
+  const matches = componentIndex.filter(
+    ({ name, props, events, slots, owners }) =>
+      [name, componentGuide[name], ...props, ...events, ...slots, ...owners]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
   );
-  byId("uses-body").append(row);
+  byId("component-total").textContent =
+    "показано " + matches.length + " из " + componentIndex.length;
+  byId("uses-body").replaceChildren(
+    ...matches.map(({ name, props, events, slots, owners }) => {
+      const row = make("details");
+      const summary = make("summary");
+      summary.append(make("code", name), make("span", componentGuide[name]));
+      row.append(summary);
+      const list = make("dl");
+      for (const [label, values] of [
+        ["исходник", ["src/components/" + name + ".vue"]],
+        ["параметры", props],
+        ["события", events],
+        ["слоты", slots],
+        ["используется в", owners],
+      ]) {
+        if (!values.length) continue;
+        const value = make("dd");
+        value.append(make("code", values.join(", ")));
+        list.append(make("dt", label), value);
+      }
+      row.append(list);
+      return row;
+    }),
+  );
 }
+byId("component-search").addEventListener("input", showComponents);
+showComponents();
 
 byId("play-motion").addEventListener("click", () => {
   byId("motion-dialog").src =

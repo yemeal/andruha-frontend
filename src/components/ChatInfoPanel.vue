@@ -41,6 +41,7 @@ import ChatAvatar from "./ChatAvatar.vue";
 import ProfileName from "./ProfileName.vue";
 import ProfileLookup from "./ProfileLookup.vue";
 import UploadConfirmation from "./UploadConfirmation.vue";
+import "./profile/profile-layout.css";
 import ProfileCard from "./profile/ProfileCard.vue";
 
 const CONFIRMATION_COPY = {

@@ -22,6 +22,7 @@ function designBook(): Plugin {
         "book.js",
         "book.css",
         "inventory.js",
+        "components.js",
         ...images
           .filter(
             (name) =>

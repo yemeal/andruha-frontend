@@ -1191,3 +1191,88 @@ dialog::backdrop {
   cursor: pointer;
   margin-bottom: 12px;
 }
+
+#components {
+  scroll-margin-top: 32px;
+}
+#uses-body details {
+  border-bottom: 1px solid var(--rule);
+}
+#uses-body summary {
+  cursor: pointer;
+  padding: 16px 0;
+}
+#uses-body summary code {
+  color: var(--accent);
+  margin-right: 14px;
+  font-weight: 600;
+}
+#uses-body dl {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.25fr) 1fr;
+  gap: 8px;
+  line-height: 1.5;
+  font-size: 14px;
+  margin: 0 0 16px;
+}
+#uses-body dt {
+  color: var(--subtle);
+}
+#uses-body dd {
+  margin: 0;
+  min-width: 0;
+}
+.chat-specimen {
+  display: grid;
+  grid-template-columns: minmax(280px, 390px) 1fr;
+  gap: 28px;
+}
+#chat-example {
+  padding: 10px;
+  background: #f9faff;
+  border-radius: 26px;
+  border: 1px solid var(--rule);
+  min-width: 0;
+}
+#chat-example .search-sample {
+  margin: 0 0 10px;
+  background: white;
+  color: var(--ink);
+}
+#chat-example .chat-list {
+  --chat-glass-sheen: linear-gradient(120deg, #ffffff75, transparent);
+  --chat-glass-lens: inset 0 1px 2px white;
+  --chat-selected: #dfe3f8dc;
+  --chat-hover: #edf0fabf;
+  --chat-row-height: 74px;
+  --violet-surface: #5b60d6;
+  --muted: var(--subtle);
+  height: 296px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+#chat-example .chat-item .chat-avatar {
+  --avatar-size: 54px;
+}
+#chat-example .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 760px) {
+  .chat-specimen {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  #uses-body summary span {
+    display: block;
+    margin-top: 6px;
+  }
+  #uses-body dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+}

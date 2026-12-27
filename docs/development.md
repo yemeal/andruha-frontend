@@ -115,7 +115,7 @@ node scripts/theme-browser.mjs "http://$gateway"
 
 Исходный коммит перенесён из [Andruha](https://github.com/yemeal/andruha-messenger) с исходной датой автора. История за 30 октября — 29 ноября 2026 года восстановлена по этапам при выделении репозитория. Даты коммитера фиксируют время создания коммитов при переносе.
 
-`public/fox-hero.png`, `fox-front.png`, `fox-right.png`, `fox-envelope.png` и `fox-plane.png` созданы встроенным imagegen для Андрюхи. `fox-sleeping.png` и локальные файлы шрифта Onest взяты из `design/andruha-concept` в корневом репозитории [Andruha](https://github.com/yemeal/andruha-messenger). Генерация использовала исходную лису как стилевой референс; у новой базовой позы хвост выходит из задней части туловища.
+Иллюстрации для лендинга и приложения находятся в `public/art`, шрифты Onest — в `public/fonts`. Лиса на заставке, с конвертом и с самолётиком создана в imagegen для Андрюхи. Спящая лиса и шрифты перенесены из раннего прототипа [Andruha](https://github.com/yemeal/andruha-messenger). Исходные PNG можно найти в истории Git.
 
 <details>
 <summary>Приёмка F0–F1 от 20 ноября 2026 года</summary>

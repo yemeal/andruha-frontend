@@ -11,7 +11,10 @@ const props = defineProps<{
   messaging: ReturnType<typeof createMessagingSession>;
   keyboard?: boolean;
 }>();
-const emit = defineEmits<{ open: [thumbnail: HTMLButtonElement] }>();
+const emit = defineEmits<{
+  open: [thumbnail: HTMLButtonElement];
+  ready: [thumbnail: HTMLButtonElement];
+}>();
 const button = ref<HTMLButtonElement>();
 const image = ref("");
 const imageReady = ref(false);
@@ -56,6 +59,10 @@ onBeforeUnmount(() => {
 function open() {
   if (props.item.attachment && button.value) emit("open", button.value);
 }
+function loadedThumbnail() {
+  imageReady.value = true;
+  if (button.value) emit("ready", button.value);
+}
 function failedThumbnail() {
   if (image.value) URL.revokeObjectURL(image.value);
   image.value = "";
@@ -83,7 +90,7 @@ function failedThumbnail() {
       alt=""
       decoding="async"
       draggable="false"
-      @load="imageReady = true"
+      @load="loadedThumbnail"
       @error="failedThumbnail"
     />
     <img
