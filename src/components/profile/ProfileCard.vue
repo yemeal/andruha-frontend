@@ -11,20 +11,24 @@ import { profileBirthday } from "./birthday.js";
 import Section from "./Section.vue";
 import Masthead from "./Masthead.vue";
 
-const props = defineProps<{
-  profile: PublicProfile;
-  email?: string;
-  readAvatar: ProfileAvatarReader;
-  readBanner: ProfileBannerReader;
-  qrAvailable?: boolean;
-  avatarPreview?: string;
-  allowMediaViewer?: boolean;
-  flowPage?: "home" | "edit" | "banner";
-  direction?: "forward" | "back";
-  bannerAction?: "edit" | "crop" | "choose";
-  bannerPreview?: string;
-  bannerSource?: { url: string; crop: BannerCrop };
-}>();
+const props = withDefaults(
+  defineProps<{
+    canEditMedia?: boolean;
+    profile: PublicProfile;
+    email?: string;
+    readAvatar: ProfileAvatarReader;
+    readBanner: ProfileBannerReader;
+    qrAvailable?: boolean;
+    avatarPreview?: string;
+    allowMediaViewer?: boolean;
+    flowPage?: "home" | "edit" | "banner";
+    direction?: "forward" | "back";
+    bannerAction?: "edit" | "crop" | "choose";
+    bannerPreview?: string;
+    bannerSource?: { url: string; crop: BannerCrop };
+  }>(),
+  { canEditMedia: true },
+);
 const emit = defineEmits<{
   copy: [value: string, notice: string];
   qr: [];
@@ -57,6 +61,12 @@ onUnmounted(() => {
 const birth = computed(() =>
   profileBirthday(props.profile.birthday, "all", today.value),
 );
+const hasDetails = computed(() =>
+  Boolean(
+    (!props.flowPage || props.flowPage === "home") &&
+    (props.email || props.profile.username || birth.value || props.profile.bio),
+  ),
+);
 function pinLowerSection(element: Element) {
   if (!props.flowPage || !(element instanceof HTMLElement)) return;
   const { offsetTop, offsetLeft, offsetWidth, offsetHeight } = element;
@@ -80,6 +90,7 @@ function pinLowerSection(element: Element) {
     }"
     :surface="false"
     :animate-height="!flowPage"
+    :resize-key="hasDetails ? 'details' : 'identity'"
   >
     <Section
       class="profile-identity"
@@ -92,8 +103,8 @@ function pinLowerSection(element: Element) {
         :read-banner="readBanner"
         :avatar-preview="avatarPreview"
         :home="!!email"
-        :edit="flowPage === 'edit'"
-        :banner-action="bannerAction"
+        :edit="flowPage === 'edit' && canEditMedia"
+        :banner-action="canEditMedia ? bannerAction : undefined"
         :banner-preview="bannerPreview"
         :banner-source="bannerSource"
         :allow-media-viewer="allowMediaViewer"
@@ -114,10 +125,7 @@ function pinLowerSection(element: Element) {
         :class="{ 'profile-flow-controls': flowPage }"
       >
         <Section
-          v-if="
-            (!flowPage || flowPage === 'home') &&
-            (email || profile.username || birth || profile.bio)
-          "
+          v-if="hasDetails"
           class="details profile-information"
           animate-height
         >

@@ -4,7 +4,7 @@ import { Play } from "@lucide/vue";
 import { temporary } from "../messaging/http";
 import { messageParts, webAddress } from "../messaging/links";
 import type { Message, LinkPreview, messagingHttp } from "../messaging/http";
-import MediaViewer from "./MediaViewer.vue";
+import { MediaViewer } from "../ui/deferredDialogs";
 
 const props = defineProps<{
   text: string;

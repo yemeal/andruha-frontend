@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="../../src/ui/presence.css" />
     <link rel="stylesheet" href="../../src/ui/loading.css" />
     <script defer src="inventory.js"></script>
+    <script defer src="components.js"></script>
     <script defer src="book.js"></script>
     <script type="module" src="./media-demo.js"></script>
   </head>
@@ -21,10 +22,13 @@
         <div class="wordmark">андрюха<span>.</span></div>
         <nav aria-label="разделы дизайн-бука">
           <a tabindex="-1" href="#samples">поля и кнопки</a>
+          <a tabindex="-1" href="#skeletons">скелетоны</a>
+          <a tabindex="-1" href="#group-profile">карточка группы</a>
           <a tabindex="-1" href="#photos">фото, видео и альбомы</a>
           <a tabindex="-1" href="#motion">движение</a>
           <a tabindex="-1" href="#atlas">атлас интерфейса</a>
           <a tabindex="-1" href="#tokens">шрифт, цвет и иконки</a>
+          <a tabindex="-1" href="#components">компоненты Vue</a>
           <a tabindex="-1" href="#registry">реестр элементов</a>
           <a tabindex="-1" href="#rules">архитектура и правила</a>
         </nav>
@@ -331,6 +335,119 @@
           </p>
         </section>
 
+        <section id="skeletons" class="chapter" aria-labelledby="skeletons-title">
+          <div class="section-head">
+            <h1 id="skeletons-title">скелетоны</h1>
+            <fieldset class="theme-switch">
+              <legend class="sr">тема скелетонов</legend>
+              <label>
+                <input tabindex="-1" type="radio" name="skeleton-theme" value="light" checked />
+                <span>светлая</span>
+              </label>
+              <label>
+                <input tabindex="-1" type="radio" name="skeleton-theme" value="dark" />
+                <span>тёмная</span>
+              </label>
+            </fieldset>
+          </div>
+          <p class="intro">
+            Показываем, где появятся данные. Сохраняем размеры карточек,
+            отступы, радиусы и расположение элементов готового экрана.
+          </p>
+          <div class="comparison product messenger loading-samples" data-theme="light">
+            <figure class="specimen">
+              <figcaption>мой профиль<small>шапка, данные и настройки</small></figcaption>
+              <div id="loading-owner" class="glass-surface"></div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>профиль собеседника<small>переключай вкладки материалов</small></figcaption>
+              <div id="loading-peer" class="glass-surface"></div>
+            </figure>
+          </div>
+          <h2>короткие списки и карточки</h2>
+          <div class="comparison product loading-samples loading-compact" data-theme="light">
+            <figure class="specimen">
+              <figcaption>поиск в избранном</figcaption>
+              <div id="loading-search" class="glass-surface"></div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>упоминание</figcaption>
+              <div id="loading-mention" class="glass-surface"></div>
+            </figure>
+            <figure class="specimen">
+              <figcaption>кто прочитал</figcaption>
+              <div id="loading-readers" class="glass-surface"></div>
+            </figure>
+          </div>
+          <h2>правила загрузки</h2>
+          <dl class="rule-list">
+            <div>
+              <dt>первое открытие</dt>
+              <dd>Сразу резервируем место под контент. При обычном движении проявляем скелетон через 150 мс, чтобы он не мелькал на быстрых ответах. Кнопка «назад» остаётся доступной.</dd>
+            </div>
+            <div>
+              <dt>данные уже есть</dt>
+              <dd>Оставляем видимыми доступные данные из кэша и обновляем их в фоне. При догрузке добавляем одну строку снизу. Сохраняем позицию прокрутки, вкладки и доступные действия.</dd>
+            </div>
+            <div>
+              <dt>форма</dt>
+              <dd>Для профилей используем <code>ProfileSkeleton</code>. Для материалов и коротких списков используем <code>ContentSkeleton</code>. Медиа занимают сетку 3 × 3, файлы и ссылки повторяют строки списка, поиск показывает текст и дату. Если есть миниатюра, сразу показываем её.</dd>
+            </div>
+            <div>
+              <dt>свет и движение</dt>
+              <dd>Используем <code>ui-skeleton</code> и цвета текущей темы. Мягкий блик движется внутри заглушки, данные плавно проявляются. Сохраняем анимации жидкого стекла у панелей, переключателей и карточек. При уменьшенном движении скелетоны статичны.</dd>
+            </div>
+            <div>
+              <dt>доступность</dt>
+              <dd>На весь блок приходится один <code>role="status"</code> с короткой подписью для экранного диктора. Декоративные части скрыты от него. При ошибке завершаем загрузку и предлагаем повторить запрос. Пустой результат показываем отдельно.</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section id="group-profile" class="chapter" aria-labelledby="group-title">
+          <h1 id="group-title">карточка группы</h1>
+          <p class="intro">
+            В шапке показываем баннер, аватар, название и число участников.
+            Первой открываем вкладку «люди». На телефоне карточка занимает отдельный экран.
+          </p>
+          <div class="group-examples">
+            <figure class="specimen">
+              <img src="images/mobile-panel.webp" alt="шапка, описание и список участников" loading="lazy" />
+              <figcaption>группа на телефоне</figcaption>
+            </figure>
+            <figure class="specimen">
+              <img src="images/transfer.webp" alt="контекстное меню владельца для выбранного участника" loading="lazy" />
+              <figcaption>действия с участником</figcaption>
+            </figure>
+            <figure class="specimen">
+              <img src="images/group-settings.webp" alt="редактирование фото, баннера, названия и описания" loading="lazy" />
+              <figcaption>настройки владельца</figcaption>
+            </figure>
+          </div>
+          <dl class="rule-list">
+            <div>
+              <dt>шапка и описание</dt>
+              <dd>Используем <code>Masthead</code> из профиля. У обложки пропорции 8 к 3, аватар перекрывает её нижний край по центру. Блок «о группе» показываем только с текстом. Сохраняем переносы, ссылки и выделение текста. После трёх строк предлагаем «ещё», при раскрытии плавно меняем высоту через <code>Section</code>.</dd>
+            </div>
+            <div>
+              <dt>состав</dt>
+              <dd>Сверху размещаем «добавить участника». В строках оставляем аватар, имя, ник, доступный статус и отметку владельца. Стрелки, разделители и отдельные рамки не нужны. Нажатие на строку открывает личный чат, на свою строку — избранное. При загрузке подставляем скелетоны на место аватара и имени.</dd>
+            </div>
+            <div>
+              <dt>управление</dt>
+              <dd>Правый клик или удержание пальца открывает <code>ActionMenu</code>. Прокрутка отменяет удержание. После отпускания пальца чат остаётся на месте. Участник может исключить другого участника, кроме владельца. Только владелец видит «передать владение». Выход, исключение и передачу подтверждаем отдельно.</dd>
+            </div>
+            <div>
+              <dt>редактор</dt>
+              <dd>Название меняет любой участник. Описание до 500 символов, аватар и баннер меняет владелец. Используем редакторы профиля с кадрированием, коллекцией, цветами и градиентами по аватару. При смене владельца скрываем исходные фото с областью за кадром.</dd>
+            </div>
+            <div>
+              <dt>жидкое стекло</dt>
+              <dd>Сохраняем перелёт аватара, пружинный выезд панели и стеклянную линзу <code>SegmentedControl</code>. Вкладки «люди», «медиа», «файлы» и «ссылки» закрепляются при прокрутке. Разделы открываются по нажатию и свайпу. Медиа запрашиваем при первом выборе. Системное уменьшение движения отключает декоративные переходы.</dd>
+            </div>
+          </dl>
+        </section>
+
         <section id="photos" class="chapter" aria-labelledby="photos-title">
           <h1 id="photos-title">фото, видео и альбомы</h1>
           <p class="intro">
@@ -355,14 +472,14 @@
               <figcaption>медиа в профиле <span>thumbnail · 320 px</span></figcaption>
               <div class="shared-grid demo-grid">
                 <button type="button" class="photo-tile" data-size="320" aria-label="открыть фото из профиля">
-                  <img src="../../public/fox-detective.png" alt="лиса с лупой" loading="lazy" />
+                  <img src="../../public/art/fox-hero.webp" alt="сидящая лиса" loading="lazy" />
                 </button>
                 <div class="demo-cover" role="img" aria-label="статичная обложка видео">
                   <img src="../../public/art/fox-plane-480.webp" alt="" loading="lazy" />
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 20 12 7 20Z" fill="currentColor"/></svg>
                 </div>
                 <button type="button" class="photo-tile" data-size="320" aria-label="открыть второе фото из профиля">
-                  <img src="../../public/fox-sleeping.png" alt="спящая лиса" loading="lazy" />
+                  <img src="../../public/art/fox-sleeping.webp" alt="спящая лиса" loading="lazy" />
                 </button>
               </div>
             </figure>
@@ -370,7 +487,7 @@
               <figcaption>фото в чате <span>preview · 960 px</span></figcaption>
               <div class="demo-chat single">
                 <button type="button" class="photo-tile" data-size="960" aria-label="открыть фото из чата">
-                  <img src="../../public/fox-detective.png" alt="лиса с лупой" loading="lazy" />
+                  <img src="../../public/art/fox-hero.webp" alt="сидящая лиса" loading="lazy" />
                   <time>14:35</time>
                 </button>
               </div>
@@ -739,6 +856,41 @@
           <div class="icons" id="icon-grid"></div>
         </section>
 
+        <section id="components" class="chapter" aria-labelledby="components-title">
+          <h1 id="components-title">компоненты Vue</h1>
+          <p class="intro">
+            Найди компонент по задаче, имени или событию. Раскрой строку, чтобы увидеть
+            его параметры, события, слоты и места использования.
+          </p>
+          <h2>список чатов</h2>
+          <div class="chat-specimen">
+            <div id="chat-example"></div>
+            <div>
+              <p>
+                Найди Софию или выбери чат в списке из 1&nbsp;001 диалога. В примере работают
+                <code>SearchField</code>, <code>ChatList</code> и
+                <code>ChatListItem</code> из приложения.
+              </p>
+              <p class="note">
+                После 60 диалогов в документе остаются видимые строки, небольшой запас и
+                строка с фокусом. Данные примера хранятся в браузере.
+              </p>
+              <p id="chat-demo-state" role="status"></p>
+            </div>
+          </div>
+          <h2>каталог</h2>
+          <div class="registry-tools">
+            <label
+              >поиск по компонентам<input
+                id="component-search"
+                type="search"
+                placeholder="например, аватар"
+            /></label>
+          </div>
+          <p id="component-total" class="note" role="status"></p>
+          <div id="uses-body"></div>
+        </section>
+
         <section id="registry" class="chapter" aria-labelledby="registry-title">
           <h1 id="registry-title">реестр элементов</h1>
           <p class="intro">
@@ -779,85 +931,27 @@
             шапка, принимающая роль кнопки. Панель, меню, аватары, статусы и
             другие составные элементы вынесены также в атлас.
           </p>
-          <h2>переиспользование компонентов</h2>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>компонент</th>
-                  <th>места</th>
-                  <th>владелец шаблона</th>
-                </tr>
-              </thead>
-              <tbody id="uses-body"></tbody>
-            </table>
-          </div>
         </section>
 
         <section id="rules" class="chapter" aria-labelledby="rules-title">
           <h1 id="rules-title">архитектура и правила</h1>
-          <h2>что показал аудит исходной версии</h2>
+          <h2>границы компонентов</h2>
           <dl class="rule-list">
             <div>
-              <dt>основа уже есть</dt>
-              <dd>
-                Vue Router загружает страницы по маршрутам. HTTP, состояние
-                переписки, realtime, поиск в избранном и настройки темы вынесены
-                в отдельные модули. <code>ChatAvatar</code> встречается в 13
-                местах, <code>ProfileName</code> в 7,
-                <code>SegmentedControl</code> в 2.
-              </dd>
+              <dt>страницы</dt>
+              <dd>Маршрутизатор загружает страницы по запросу. Страница соединяет сессию, навигацию и окна. Профиль, информация о чате, создание диалога, поиск в избранном и медиапросмотр загружаются при открытии.</dd>
             </div>
             <div>
-              <dt>страница управляет деталями</dt>
-              <dd>
-                В <code>pages/Messenger.vue</code> 2 868 строк. Страница
-                одновременно управляет навигацией, фокусом окон, меню, правкой
-                сообщений и профилем. В
-                <code>components/ChatInfoPanel.vue:48</code> панель принимает
-                полный тип сессии. При выделении окна ему достаточно нужных
-                данных и событий.
-              </dd>
+              <dt>списки</dt>
+              <dd><code>ChatList</code> отвечает за видимые строки и фокус. <code>ChatListItem</code> показывает данные одного диалога. Оба компонента принимают данные и события без подключения к сети. История с сообщениями разной высоты использует <code>ConversationHistoryList</code>.</dd>
             </div>
             <div>
-              <dt>повторяется оформление</dt>
-              <dd>
-                В <code>styles.css</code> 3 225 строк. Правила кнопок и полей
-                живут также в локальных стилях. Одно основное действие оформляют
-                <code>.form-submit</code>, <code>.start-group</code> и
-                <code>.info-primary</code>. Высота у этих трёх кнопок 58, 46 и
-                44 px соответственно по базовым правилам.
-              </dd>
+              <dt>общие стили</dt>
+              <dd>Варианты кнопок и полей живут в <code>ui/controls.css</code>. Стили переписки, карточек чата и профиля загружаются вместе со своими разделами. Для анимаций учитывайте системные настройки движения и прозрачности.</dd>
             </div>
             <div>
-              <dt>фокус расходится</dt>
-              <dd>
-                Клик по имени в профиле даёт контур 2 px. Поиск по чатам обводит
-                контейнер, композер меняет край на сиреневый. В поиске участника
-                Tab переводит фокус в поле, но ни у него, ни у его контейнера не
-                появляется видимого индикатора. См.
-                <code>styles.css:1296, 2218, 2409, 2457</code>.
-              </dd>
-            </div>
-            <div>
-              <dt>окна расходятся</dt>
-              <dd>
-                Пять объявлений <code>dialog</code> и профиль как
-                <code>section[role=dialog]</code>. Создание чата, поиск и
-                профиль задают собственные кнопки закрытия. Боковая панель
-                группы имеет пять внутренних представлений. Меню у сообщения
-                использует <code>role=menu</code>.
-              </dd>
-            </div>
-            <div>
-              <dt>одиночные компоненты</dt>
-              <dd>
-                Все 10 компонентов из <code>src/components</code> используются.
-                Шесть имеют по одному месту вызова. История, панель группы,
-                диалог создания, поиск в избранном, поиск участника и игра
-                решают самостоятельные задачи. Унификации требуют прежде всего
-                находящиеся внутри них поля, кнопки и оболочки.
-              </dd>
+              <dt>новый компонент</dt>
+              <dd>Добавьте описание в <code>componentGuide</code> и зарегистрируйте нестандартные действия в <code>inventory.js</code>. Выполните <code>npm run design:index</code> и <code>npm run check:design</code>. Проверьте раздел <a href="#components">компоненты Vue</a>.</dd>
             </div>
           </dl>
           <h2>дизайн-код</h2>

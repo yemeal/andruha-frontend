@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchField from "./SearchField.vue";
 import { ref, useId, watch } from "vue";
 import { Search } from "@lucide/vue";
 import { humanError, type PublicProfile } from "../api";
@@ -37,17 +38,16 @@ async function lookup() {
 <template>
   <form class="lookup-form" @submit.prevent="lookup">
     <label :for="inputId">ник пользователя</label>
-    <div data-ui-field="search">
-      <span aria-hidden="true">@</span>
-      <input
-        :id="inputId"
-        v-model="query"
-        autocapitalize="none"
-        spellcheck="false"
-        minlength="3"
-        maxlength="33"
-        required
-      />
+    <SearchField
+      :id="inputId"
+      v-model="query"
+      autocapitalize="none"
+      spellcheck="false"
+      minlength="3"
+      maxlength="33"
+      required
+    >
+      <template #prefix><span aria-hidden="true">@</span></template>
       <button
         tabindex="-1"
         data-ui-button="icon"
@@ -56,7 +56,7 @@ async function lookup() {
       >
         <Search :size="19" />
       </button>
-    </div>
+    </SearchField>
   </form>
   <LoadingRows v-if="busy" label="ищем пользователя" />
   <p v-if="failure" class="form-error" role="alert">

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import SearchField from "./SearchField.vue";
 import { onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { Search, X } from "@lucide/vue";
-import LoadingRows from "./LoadingRows.vue";
+import { X } from "@lucide/vue";
+import ContentSkeleton from "./ContentSkeleton.vue";
 import type { Message } from "../messaging/http";
 import type {
   SavedSearchRequest,
@@ -134,18 +135,16 @@ onUnmounted(stopWorker);
         role="search"
         @submit.prevent="selectFirst"
       >
-        <label class="saved-search-field" data-ui-field="search">
-          <Search :size="18" aria-hidden="true" />
-          <span class="sr-only">текст сообщения</span>
-          <input
-            v-model="query"
-            type="search"
-            placeholder="текст сообщения"
-            maxlength="120"
-            autocomplete="off"
-            autofocus
-          />
-        </label>
+        <SearchField
+          field-class="saved-search-field"
+          v-model="query"
+          type="search"
+          label="текст сообщения"
+          placeholder="текст сообщения"
+          maxlength="120"
+          autocomplete="off"
+          autofocus
+        />
       </form>
       <p
         v-if="historyProblem && !ready"
@@ -154,8 +153,7 @@ onUnmounted(stopWorker);
       >
         история недоступна. повтори загрузку в чате.
       </p>
-      <LoadingRows v-else-if="!ready" label="загружаем историю" :count="2" />
-      <div v-else-if="failed" class="saved-search-status">
+      <div v-else-if="ready && failed" class="saved-search-status">
         <p role="status">поиск сейчас недоступен.</p>
         <button
           tabindex="-1"
@@ -167,7 +165,12 @@ onUnmounted(stopWorker);
           повторить
         </button>
       </div>
-      <LoadingRows v-else-if="query.trim() && !result" label="ищем сообщения" />
+      <ContentSkeleton
+        v-else-if="!ready || (query.trim() && !result)"
+        kind="search"
+        :label="ready ? 'ищем сообщения' : 'загружаем историю'"
+        :count="2"
+      />
       <p
         v-else-if="result && !result.total"
         class="saved-search-status"
@@ -179,7 +182,10 @@ onUnmounted(stopWorker);
         <p class="sr-only" role="status">
           найдено сообщений: {{ result.total }}
         </p>
-        <ul class="saved-search-results" aria-label="результаты поиска">
+        <ul
+          class="saved-search-results ui-revealed"
+          aria-label="результаты поиска"
+        >
           <li v-for="hit in result.hits" :key="hit.messageId">
             <button
               tabindex="-1"
@@ -248,9 +254,6 @@ onUnmounted(stopWorker);
   color: var(--violet-dark);
   background: var(--chat-glass-sheen), var(--chat-field);
   box-shadow: var(--chat-glass-rim);
-}
-.saved-search-field svg {
-  flex: none;
 }
 .saved-search-status {
   margin: 0;

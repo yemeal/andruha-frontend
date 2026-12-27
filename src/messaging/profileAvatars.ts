@@ -1,5 +1,6 @@
 import { getAvatarDownload, getBannerDownload } from "../api";
 import { fetchMedia } from "./media";
+import type { BrowserCache, MediaKey } from "./browserCache";
 
 export type ProfileAvatarReader = (
   userId: string,
@@ -19,12 +20,14 @@ const AUTHORIZATION_WINDOW = 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type MediaKind = "avatar" | "banner" | "poster";
+export const PROFILE_PREFIX = "profile:";
 
 // В памяти сессии храним неизменяемые объекты. Для чужих профилей
 // периодически подтверждаем доступ, для своего используем сохранённые байты.
 export function createProfileMediaCache(
   session: AbortSignal,
   currentUser: () => string,
+  storage?: () => BrowserCache | undefined,
 ) {
   const cache = new Map<string, { blob: Blob; authorizedAt: number }>();
   const pending = new Map<
@@ -39,6 +42,7 @@ export function createProfileMediaCache(
   }
 
   function invalidate(userId: string, kind?: "avatar" | "banner") {
+    void storage?.()?.forget(PROFILE_PREFIX + userId, kind);
     function matches(key: string) {
       if (!key.startsWith(`${userId}/`)) return false;
       if (kind === "avatar") return key.startsWith(`${userId}/avatar/`);
@@ -63,13 +67,17 @@ export function createProfileMediaCache(
     signal.throwIfAborted();
     if (!UUID.test(objectId))
       throw new Error("invalid profile media identifier");
-    const key = `${userId}/${kind}/${objectId}`;
+    const category = kind === "avatar" ? "avatar" : "banner";
+    const key = `${userId}/${category}/${objectId}`;
+    const diskKey: MediaKey = [PROFILE_PREFIX + userId, category, objectId];
+    function authorized(at: number) {
+      const age = Date.now() - at;
+      return (
+        userId === currentUser() || (age >= 0 && age < AUTHORIZATION_WINDOW)
+      );
+    }
     const cached = cache.get(key);
-    if (
-      cached &&
-      (userId === currentUser() ||
-        Date.now() - cached.authorizedAt < AUTHORIZATION_WINDOW)
-    ) {
+    if (cached && authorized(cached.authorizedAt)) {
       cache.delete(key);
       cache.set(key, cached);
       return cached.blob;
@@ -80,26 +88,45 @@ export function createProfileMediaCache(
       const requestSignal = AbortSignal.any([session, controller.signal]);
       const result = (async () => {
         try {
-          const ticket =
-            kind === "avatar"
-              ? await getAvatarDownload(userId, objectId, requestSignal)
-              : await getBannerDownload(
-                  userId,
-                  objectId,
-                  kind === "poster",
-                  requestSignal,
-                );
-          const blob =
-            cached?.blob ?? (await fetchMedia(ticket, requestSignal));
+          const disk = storage?.();
+          let entry = cached ?? (disk && (await disk.getEntry(diskKey)));
+          requestSignal.throwIfAborted();
+          if (!entry || !authorized(entry.authorizedAt)) {
+            const ticket =
+              kind === "avatar"
+                ? await getAvatarDownload(userId, objectId, requestSignal)
+                : await getBannerDownload(
+                    userId,
+                    objectId,
+                    kind === "poster",
+                    requestSignal,
+                  );
+            const authorizedAt = Date.now();
+            const blob =
+              entry?.blob ?? (await fetchMedia(ticket, requestSignal));
+            requestSignal.throwIfAborted();
+            entry = { blob, authorizedAt };
+            void disk?.put(diskKey, blob, authorizedAt);
+          }
           requestSignal.throwIfAborted();
           remove(key);
-          cache.set(key, { blob, authorizedAt: Date.now() });
+          const { blob } = entry;
+          cache.set(key, entry);
           bytes += blob.size;
           while (bytes > MAX_BYTES || cache.size > MAX_COUNT)
             remove(cache.keys().next().value!);
           return blob;
         } catch (error) {
-          if (!requestSignal.aborted) remove(key);
+          if (!requestSignal.aborted) {
+            remove(key);
+            if (
+              error &&
+              typeof error === "object" &&
+              "status" in error &&
+              [401, 403, 404].includes(Number(error.status))
+            )
+              void storage?.()?.forget(diskKey[0], category);
+          }
           throw error;
         } finally {
           if (pending.get(key)?.controller === controller) pending.delete(key);

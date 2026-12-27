@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "vue/compiler-sfc";
 import postcss from "postcss";
 import "./inventory.js";
+import { checkIndex } from "./component-index.mjs";
 import { checkMotion } from "./check-motion.mjs";
 
 const sourceRoot = fileURLToPath(new URL("../../src/", import.meta.url));
@@ -193,10 +194,10 @@ async function designFiles(root) {
 }
 
 export async function check(root = sourceRoot) {
-  const { inventory, componentUses, handledSurfaces } =
+  const { inventory, componentGuide, handledSurfaces } =
     globalThis.andruhaDesignBook;
   const components = new Set(
-    componentUses.map(([name]) => "components/" + name + ".vue"),
+    Object.keys(componentGuide).map((name) => "components/" + name + ".vue"),
   );
   const expected = new Map();
   const declarations = inventory
@@ -208,7 +209,9 @@ export async function check(root = sourceRoot) {
     entries.push(file + ":" + line);
     expected.set(id, entries);
   }
-  const findings = [];
+  const findings = Object.entries(componentGuide)
+    .filter(([, label]) => !label.trim())
+    .map(([name]) => "Компонент без описания: " + name);
   for (const path of await designFiles(root)) {
     const file = relative(root, path).split(sep).join("/");
     const source = await readFile(path, "utf8");
@@ -250,7 +253,8 @@ export async function check(root = sourceRoot) {
           ([
             "button|@click=openSharedLink|type=button",
             "button|@click=openHeaderPhoto|aria-label=открыть фото или профиль собеседника|class=header-portrait|type=button",
-            "button|@click=ownProfilePane?.back()|aria-label=назад|class=round|type=button",
+            "button|@click=backFromProfile|aria-label=назад|class=round|type=button",
+            "button|@click=loadOwnProfile|class=chat-action|type=button",
           ].includes(node.key) ||
             node.key.includes(
               "@click=ownProfileOpen ? ownProfilePane?.enterEdit()",
@@ -289,7 +293,11 @@ if (
   process.argv[1] &&
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 ) {
-  const findings = [...(await check()), ...(await checkMotion())];
+  const findings = [
+    ...(await check()),
+    ...(await checkMotion()),
+    ...(await checkIndex()),
+  ];
   if (findings.length) {
     console.error(findings.join("\n"));
     process.exitCode = 1;

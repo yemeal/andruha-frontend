@@ -12,6 +12,7 @@ import {
   type DialogSnapshot,
   type Group,
   type GroupAction,
+  type GroupProfileChange,
   type LinkPreview,
   type Message,
   type MessageAction,
@@ -31,7 +32,7 @@ import {
   type CachedHistory,
 } from "./browserCache";
 import { createMediaCache } from "./mediaCache";
-import { createProfileMediaCache } from "./profileAvatars";
+import { createProfileMediaCache, PROFILE_PREFIX } from "./profileAvatars";
 import {
   fetchMedia,
   MediaUploadError,
@@ -142,6 +143,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   const profileMedia = createProfileMediaCache(
     controller.signal,
     () => ownerId,
+    () => storage,
   );
   const http = messagingHttp(controller.signal);
   const downloadMedia = createMediaDownloads(http);
@@ -165,6 +167,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   let caughtUp = false;
   const visibleThrough = new Map<string, number>();
   const groupOperations = reactive(new Map<string, GroupOperation>());
+  const pendingProfiles = new Map<string, { body: string; key: string }>();
   const listLoading = ref(false);
   const listProblem = ref<Problem | null>(null);
   const syncProblem = ref<Problem | null>(null);
@@ -812,7 +815,7 @@ export function createMessagingSession(sessionExpired: () => void) {
   function rememberProfile(profile: PublicProfile) {
     if (!live()) return;
     const previous = profiles.get(profile.user_id);
-    if (previous?.avatar_key !== profile.avatar_key)
+    if (previous && previous.avatar_key !== profile.avatar_key)
       profileMedia.invalidate(profile.user_id, "avatar");
     const before = previous?.banner;
     const after = profile.banner;
@@ -837,6 +840,13 @@ export function createMessagingSession(sessionExpired: () => void) {
         known.avatarObjectId !== group.avatarObjectId
       )
         media.forget(dialog.dialogId, "");
+      if (
+        known?.banner?.kind === "file" &&
+        (group.banner?.kind !== "file" ||
+          known.banner.object_id !== group.banner.object_id ||
+          known.banner.poster_id !== group.banner.poster_id)
+      )
+        media.forget(dialog.dialogId, "banner");
       if (known && known.version !== group.version)
         saveHistory(dialog.dialogId);
       groups.set(dialog.dialogId, group);
@@ -964,6 +974,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     cards.delete(id);
     order.value = order.value.filter((dialogId) => dialogId !== id);
     groups.delete(id);
+    pendingProfiles.delete(id);
     for (const [clientId, entry] of feeds.get(id)?.pending ?? []) {
       entry.upload?.controller.abort();
       clearSendTimer(clientId);
@@ -1016,8 +1027,12 @@ export function createMessagingSession(sessionExpired: () => void) {
       for (const id of restored.keys()) if (!snapshot.has(id)) revoke(id);
       media.prune(
         ([id, messageId, objectId]) =>
-          !snapshot.has(id) ||
-          (!messageId && snapshot.get(id)?.group?.avatarObjectId !== objectId),
+          !id.startsWith(PROFILE_PREFIX) &&
+          (!snapshot.has(id) ||
+            (messageId === "banner" &&
+              !hasBannerObject(snapshot.get(id)?.group, objectId)) ||
+            (!messageId &&
+              snapshot.get(id)?.group?.avatarObjectId !== objectId)),
       );
       for (const id of drafts.keys()) if (!snapshot.has(id)) setDraft(id, "");
       const dialogs = [...snapshot.values()];
@@ -1527,6 +1542,92 @@ export function createMessagingSession(sessionExpired: () => void) {
     }
   }
 
+  function hasBannerObject(group: Group | undefined, objectId: string) {
+    const banner = group?.banner;
+    return (
+      banner?.kind === "file" &&
+      (banner.object_id === objectId || banner.poster_id === objectId)
+    );
+  }
+
+  function groupAvatarBlob(id: string, objectId: string, signal: AbortSignal) {
+    if (groups.get(id)?.avatarObjectId !== objectId)
+      throw new ApiError(404, "not_found", "");
+    return avatarBlob(id, signal);
+  }
+
+  async function groupBannerBlob(
+    id: string,
+    objectId: string,
+    _poster: boolean,
+    signal: AbortSignal,
+  ) {
+    if (!live() || !hasBannerObject(groups.get(id), objectId))
+      throw new ApiError(404, "not_found", "");
+    try {
+      return await media.read(
+        [id, "banner", objectId],
+        signal,
+        async (request) =>
+          fetchMedia(
+            await http.groupBannerDownload(id, objectId, request),
+            request,
+          ),
+      );
+    } catch (cause) {
+      if (!signal.aborted) authFailure(cause);
+      throw cause;
+    }
+  }
+
+  async function groupSource(
+    id: string,
+    kind: "avatar" | "banner",
+    signal: AbortSignal,
+  ) {
+    if (!live() || groups.get(id)?.ownerId !== ownerId)
+      throw new ApiError(403, "forbidden", "");
+    try {
+      // Исходник с областью за кадром не попадает в кэш участников.
+      return await fetchMedia(
+        await http.groupSourceDownload(id, kind, signal),
+        signal,
+      );
+    } catch (cause) {
+      if (!signal.aborted) authFailure(cause);
+      throw cause;
+    }
+  }
+
+  async function saveGroupProfile(
+    id: string,
+    patch: GroupProfileChange,
+    signal: AbortSignal,
+  ) {
+    const known = groups.get(id);
+    if (!live() || !known || revoked.has(id))
+      throw new ApiError(404, "not_found", "");
+    const body = JSON.stringify([known.version, patch]);
+    const previous = pendingProfiles.get(id);
+    const command =
+      previous?.body === body ? previous : { body, key: newCommandId() };
+    pendingProfiles.set(id, command);
+    try {
+      const group = await http.saveGroupProfile(id, patch, command.key, signal);
+      const card = cards.get(id);
+      if (!live() || !card || revoked.has(id) || signal.aborted) return;
+      accessRevision++;
+      pendingProfiles.delete(id);
+      rememberCard({ ...card, group, participantIds: group.participantIds });
+    } catch (cause) {
+      if (!signal.aborted && !authFailure(cause)) {
+        if (!temporary(cause)) pendingProfiles.delete(id);
+        if (accessLost(cause)) void refreshList();
+      }
+      throw cause;
+    }
+  }
+
   async function changeMessage(action: MessageAction, key: string) {
     const { dialogId, messageId } = action;
     const feed = feeds.get(dialogId);
@@ -1914,6 +2015,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     cards.clear();
     order.value = [];
     groups.clear();
+    pendingProfiles.clear();
     for (const feed of feeds.values()) {
       for (const entry of feed.pending.values())
         entry.upload?.controller.abort();
@@ -2032,6 +2134,10 @@ export function createMessagingSession(sessionExpired: () => void) {
       return () => sharedChanges.delete(listener);
     },
     avatarBlob,
+    groupAvatarBlob,
+    groupBannerBlob,
+    groupSource,
+    saveGroupProfile,
     profileAvatarBlob: profileMedia.readAvatar,
     profileBannerBlob: profileMedia.readBanner,
     rememberProfile,
