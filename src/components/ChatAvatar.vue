@@ -60,8 +60,9 @@ watch(
     )
       return;
     const controller = new AbortController();
-    const observer = new IntersectionObserver(async ([entry]) => {
-      if (!entry.isIntersecting) return;
+    const observer = new IntersectionObserver(async (entries) => {
+      // При выезде панели браузер может прислать оба состояния за один кадр.
+      if (!entries.at(-1)?.isIntersecting) return;
       observer.disconnect();
       try {
         const blob =

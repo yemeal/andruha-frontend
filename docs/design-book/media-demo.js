@@ -1,5 +1,6 @@
 import { createApp, h, ref } from "vue";
 import "./mention-demo.js";
+import "./loading-demo.js";
 import {
   failedFrame,
   loadFrame,
@@ -32,7 +33,7 @@ async function show(tile) {
     mediaFrame({
       objectId: "demo",
       mediaType: source.type,
-      fileName: image.alt + ".png",
+      fileName: image.alt + ".webp",
       sizeBytes: source.size,
     }),
   );
@@ -103,3 +104,9 @@ for (const tile of demo.querySelectorAll("button[data-size]")) {
     }),
   );
 }
+
+function loadChatExample() {
+  if (location.hash === "#components") void import("./chat-demo.js");
+}
+window.addEventListener("hashchange", loadChatExample);
+loadChatExample();

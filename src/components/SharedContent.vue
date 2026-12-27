@@ -34,15 +34,17 @@ import {
   type MediaFrame,
 } from "../messaging/mediaFrame";
 import SharedTile from "./SharedTile.vue";
+import ContentSkeleton from "./ContentSkeleton.vue";
 import MessageAttachment from "./MessageAttachment.vue";
 import SegmentedControl from "./SegmentedControl.vue";
-import MediaViewer from "./MediaViewer.vue";
+import { MediaViewer } from "../ui/deferredDialogs";
 
 const props = defineProps<{
   dialogId: string;
   messaging: ReturnType<typeof createMessagingSession>;
   viewport?: HTMLElement;
   peer?: boolean;
+  people?: boolean;
 }>();
 const tabs = [
   {
@@ -59,13 +61,20 @@ const tabs = [
     empty: "здесь появятся ссылки",
   },
 ] as const;
-const selected = ref<SharedKind>("media");
+type Tab = SharedKind | "people";
+const options = computed(() =>
+  props.people ? [{ value: "people" as const, label: "люди" }, ...tabs] : tabs,
+);
+const selected = ref<Tab>(props.people ? "people" : "media");
+const positions = new Map<Tab, number>();
 const direction = ref<"forward" | "back">("forward");
-function select(value: SharedKind) {
+function select(value: Tab) {
   if (value === selected.value) return;
   closeMedia(false);
-  const index = (kind: SharedKind) =>
-    tabs.findIndex((tab) => tab.value === kind);
+  if (props.people && props.viewport)
+    positions.set(selected.value, props.viewport.scrollTop);
+  const index = (kind: Tab) =>
+    options.value.findIndex((tab) => tab.value === kind);
   direction.value = index(value) > index(selected.value) ? "forward" : "back";
   selected.value = value;
 }
@@ -91,8 +100,8 @@ function swipeTab(event: TouchEvent) {
     Math.abs(dx) < 1.6 * Math.abs(touch.clientY - origin.y)
   )
     return;
-  const index = tabs.findIndex((tab) => tab.value === selected.value);
-  const next = tabs[index + (dx < 0 ? 1 : -1)];
+  const index = options.value.findIndex((tab) => tab.value === selected.value);
+  const next = options.value[index + (dx < 0 ? 1 : -1)];
   if (next) select(next.value);
 }
 const tab = computed(() => tabs.find((item) => item.value === selected.value)!);
@@ -111,7 +120,9 @@ const pages = reactive({
   file: collection(),
   link: collection(),
 });
-const current = computed(() => pages[selected.value]);
+const current = computed(
+  () => pages[selected.value === "people" ? "media" : selected.value],
+);
 const boundary = ref<HTMLElement>();
 const settled = ref(false);
 let frame = 0;
@@ -213,6 +224,7 @@ async function fetchPage() {
   const page = current.value;
   const dialogId = props.dialogId;
   const kind = selected.value;
+  if (kind === "people") return;
   if (page.busy || (page.loaded && !page.cursor)) return;
   const controller = new AbortController();
   request = controller;
@@ -294,6 +306,7 @@ watch(
     cancel();
     if (previous?.[0] && previous[0] !== dialogId) {
       closeMedia(false);
+      positions.clear();
       for (const { value } of tabs) Object.assign(pages[value], collection());
     }
     if (props.viewport && menu.value) {
@@ -302,7 +315,12 @@ watch(
         props.viewport.getBoundingClientRect().top;
       if (top < 0) props.viewport.scrollTop += top;
     }
-    if (!current.value.loaded) void fetchPage();
+    const offset = positions.get(selected.value);
+    if (offset !== undefined)
+      void nextTick(() => {
+        if (props.viewport) props.viewport.scrollTop = offset;
+      });
+    if (selected.value !== "people" && !current.value.loaded) void fetchPage();
   },
   { immediate: true },
 );
@@ -328,6 +346,10 @@ watch(
 );
 const columns = computed(() => (selected.value === "media" ? 3 : 1));
 const peerList = computed(() => props.peer && selected.value !== "media");
+const placeholderCount = computed(() => {
+  const appending = settled.value && current.value.items.length > 0;
+  return columns.value * (appending ? 1 : 3);
+});
 const listInset = computed(() =>
   peerList.value && current.value.items.length ? 5 : 0,
 );
@@ -342,9 +364,10 @@ const pitch = computed(() =>
 );
 const virtualizer = useVirtualizer(
   computed(() => ({
-    count: settled.value
-      ? Math.ceil(current.value.items.length / columns.value)
-      : 0,
+    count:
+      settled.value && selected.value !== "people"
+        ? Math.ceil(current.value.items.length / columns.value)
+        : 0,
     getScrollElement: () => props.viewport ?? null,
     estimateSize: () => pitch.value,
     scrollMargin: margin.value,
@@ -427,6 +450,9 @@ function syncOrigin(
       : microPreviewUrl(viewing.value.attachment ?? undefined) ||
         image?.src ||
         undefined;
+}
+function refreshPoster(element: HTMLButtonElement) {
+  if (element === thumbnail.value) syncOrigin(element);
 }
 watch(rows, () => syncOrigin(), { flush: "post" });
 watch(mediaItems, (items) => {
@@ -526,8 +552,8 @@ function closeMedia(restoreFocus = true) {
       <SegmentedControl
         :model-value="selected"
         :keyboard="peer"
-        :options="tabs"
-        label="материалы чата"
+        :options="options"
+        :label="people ? 'участники и материалы группы' : 'материалы чата'"
         @update:model-value="select"
       />
     </div>
@@ -537,7 +563,10 @@ function closeMedia(restoreFocus = true) {
         :css="!!peer"
         @before-leave="(el) => ((el as HTMLElement).inert = true)"
       >
-        <div :key="peer ? selected : 'shared'" class="shared-page">
+        <div v-if="selected === 'people'" key="people" class="shared-page">
+          <slot name="people" />
+        </div>
+        <div v-else :key="peer ? selected : 'shared'" class="shared-page">
           <div
             ref="grid"
             :class="[
@@ -562,8 +591,10 @@ function closeMedia(restoreFocus = true) {
                   :dialog-id="dialogId"
                   :item="item"
                   :messaging="messaging"
+                  :peer="peer"
                   :keyboard="peer"
                   @open="openMedia(item, $event)"
+                  @ready="refreshPoster"
                 />
                 <MessageAttachment
                   v-else-if="item.objectId"
@@ -599,8 +630,16 @@ function closeMedia(restoreFocus = true) {
               </template>
             </div>
           </div>
+          <ContentSkeleton
+            v-if="peer && (current.busy || !settled)"
+            :kind="selected"
+            :count="placeholderCount"
+            :class="{ 'pane-section': peerList }"
+            :style="{ '--material-row-height': pitch + 'px' }"
+            :label="'загружаем ' + tab.label"
+          />
           <div
-            v-if="current.busy || !settled"
+            v-else-if="current.busy || !settled"
             class="shared-status"
             role="status"
           >

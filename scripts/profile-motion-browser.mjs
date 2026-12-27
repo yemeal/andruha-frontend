@@ -161,7 +161,8 @@ try {
             if (!motion) return;
             const frames = motion.effect.getKeyframes();
             const fraction = (frame) => {
-              const percent = /^translateX\((-?[\d.]+)%\)$/.exec(
+              // Сборщик сокращает translateX(38%) до translate(38%).
+              const percent = /^translateX?\((-?[\d.]+)%\)$/.exec(
                 frame.transform,
               );
               if (percent) return Number(percent[1]) / 100;

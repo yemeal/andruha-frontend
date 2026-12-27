@@ -465,6 +465,8 @@ export function humanError(error: unknown) {
       "профиль пока создаётся. повторите запрос чуть позже.",
     "auth.idempotency_request_in_progress": "запрос ещё обрабатывается.",
     "request.validation_error": "проверьте данные в форме.",
+    "storage.banner_crop_invalid":
+      "измени область кадрирования баннера и попробуй ещё раз.",
   };
   if (error.status === 404) return "пользователь с таким ником не найден.";
   if (error.status === 503)

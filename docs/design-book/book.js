@@ -46,22 +46,22 @@ const shots = [
     "group-panel",
     "панель группы",
     "панели",
-    "Обложка, состав, роль владельца, приглашение и настройки.",
-    "components/ChatInfoPanel.vue:280",
+    "Шапка и описание. Список людей открывается первым, материалы загружаются при выборе вкладки.",
+    "components/ChatInfoPanel.vue:387",
   ],
   [
     "member",
     "карточка участника",
     "панели",
-    "Аватар, ник, отметка профиля, описание, переход в личный чат и операции с участником.",
-    "components/ChatInfoPanel.vue:410",
+    "Профиль автора сообщения. Нажатие на человека в составе группы сразу открывает личный чат.",
+    "components/ChatInfoPanel.vue:565",
   ],
   [
     "group-settings",
     "настройки группы",
     "панели",
-    "Переименование и переход к выбору нового владельца.",
-    "components/ChatInfoPanel.vue:494",
+    "Участники меняют название. Владелец также редактирует фото, баннер и описание.",
+    "components/profile/GroupEditor.vue:108",
   ],
   [
     "invite",
@@ -79,10 +79,10 @@ const shots = [
   ],
   [
     "transfer",
-    "выбор владельца",
+    "меню участника",
     "панели",
-    "Повторно используется строка участника.",
-    "components/ChatInfoPanel.vue:368",
+    "Правый клик или долгое нажатие. Исключение и передача владения требуют подтверждения.",
+    "components/useMemberMenu.ts:34",
   ],
   [
     "group-confirm",
@@ -264,7 +264,7 @@ const shots = [
     "группа на телефоне",
     "телефон",
     "Панель участников занимает отдельный экран.",
-    "components/ChatInfoPanel.vue:280",
+    "components/ChatInfoPanel.vue:387",
   ],
   [
     "auth",
@@ -578,8 +578,10 @@ for (const kind of ["все", ...new Set(shots.map((s) => s[2]))]) {
 }
 showGallery("все");
 
-document.querySelectorAll("input[name=theme]").forEach((radio) => {
+const themeInputs = document.querySelectorAll("input[name=theme], input[name=skeleton-theme]");
+themeInputs.forEach((radio) => {
   radio.addEventListener("change", () => {
+    for (const input of themeInputs) input.checked = input.value === radio.value;
     document
       .querySelectorAll(".product")
       .forEach((sample) => (sample.dataset.theme = radio.value));
@@ -701,7 +703,7 @@ function showInventory() {
     ...found.map(([file, line, tag, kind, label, photo]) => {
       const row = make("tr"),
         name = make("td");
-      if (photo === "#photos") {
+      if (["#photos", "#mentions", "#components"].includes(photo)) {
         const link = make("a", label);
         link.href = photo;
         link.tabIndex = -1;
@@ -727,16 +729,43 @@ function showInventory() {
 byId("inventory-search").addEventListener("input", showInventory);
 byId("inventory-kind").addEventListener("change", showInventory);
 showInventory();
-for (const [component, uses] of componentUses) {
-  const owners = [...new Set(uses.map(([file]) => file.split("/").pop()))];
-  const row = make("tr");
-  row.append(
-    make("td", component),
-    make("td", String(uses.length)),
-    make("td", owners.join(", ")),
+function showComponents() {
+  const query = byId("component-search").value.trim().toLowerCase();
+  const matches = componentIndex.filter(
+    ({ name, props, events, slots, owners }) =>
+      [name, componentGuide[name], ...props, ...events, ...slots, ...owners]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
   );
-  byId("uses-body").append(row);
+  byId("component-total").textContent =
+    "показано " + matches.length + " из " + componentIndex.length;
+  byId("uses-body").replaceChildren(
+    ...matches.map(({ name, props, events, slots, owners }) => {
+      const row = make("details");
+      const summary = make("summary");
+      summary.append(make("code", name), make("span", componentGuide[name]));
+      row.append(summary);
+      const list = make("dl");
+      for (const [label, values] of [
+        ["исходник", ["src/components/" + name + ".vue"]],
+        ["параметры", props],
+        ["события", events],
+        ["слоты", slots],
+        ["используется в", owners],
+      ]) {
+        if (!values.length) continue;
+        const value = make("dd");
+        value.append(make("code", values.join(", ")));
+        list.append(make("dt", label), value);
+      }
+      row.append(list);
+      return row;
+    }),
+  );
 }
+byId("component-search").addEventListener("input", showComponents);
+showComponents();
 
 byId("play-motion").addEventListener("click", () => {
   byId("motion-dialog").src =

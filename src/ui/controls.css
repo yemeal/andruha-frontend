@@ -66,6 +66,9 @@ textarea[data-ui-field] {
   padding-inline: 14px 6px;
   gap: 8px;
 }
+[data-ui-field="search"] > svg {
+  flex: none;
+}
 [data-ui-field="search"] > input {
   min-width: 0;
   width: 100%;

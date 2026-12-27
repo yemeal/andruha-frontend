@@ -111,7 +111,7 @@ try {
   await enter(sender.page);
   await sender.page
     .locator('input[type="file"][multiple]')
-    .setInputFiles("public/fox-hero.png");
+    .setInputFiles("public/art/fox-hero.webp");
   await sender.page.locator('.upload-form button[type="submit"]').click();
   await photo(sender.page);
   assert.ok(sender.counts.tickets >= 1 && sender.counts.tickets <= 6);

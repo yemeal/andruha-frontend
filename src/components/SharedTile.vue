@@ -9,12 +9,17 @@ const props = defineProps<{
   dialogId: string;
   item: SharedItem;
   messaging: ReturnType<typeof createMessagingSession>;
+  peer?: boolean;
   keyboard?: boolean;
 }>();
-const emit = defineEmits<{ open: [thumbnail: HTMLButtonElement] }>();
+const emit = defineEmits<{
+  open: [thumbnail: HTMLButtonElement];
+  ready: [thumbnail: HTMLButtonElement];
+}>();
 const button = ref<HTMLButtonElement>();
 const image = ref("");
 const imageReady = ref(false);
+const pending = ref(true);
 const microPreview = computed(() =>
   microPreviewUrl(props.item.attachment ?? undefined),
 );
@@ -35,6 +40,8 @@ async function refresh() {
       image.value = URL.createObjectURL(blob);
   } catch {
     /* Без миниатюры по-прежнему можно открыть оригинал. */
+  } finally {
+    if (!image.value) pending.value = false;
   }
 }
 onMounted(() => {
@@ -56,7 +63,12 @@ onBeforeUnmount(() => {
 function open() {
   if (props.item.attachment && button.value) emit("open", button.value);
 }
+function loadedThumbnail() {
+  imageReady.value = true;
+  if (button.value) emit("ready", button.value);
+}
 function failedThumbnail() {
+  pending.value = false;
   if (image.value) URL.revokeObjectURL(image.value);
   image.value = "";
   imageReady.value = false;
@@ -83,7 +95,7 @@ function failedThumbnail() {
       alt=""
       decoding="async"
       draggable="false"
-      @load="imageReady = true"
+      @load="loadedThumbnail"
       @error="failedThumbnail"
     />
     <img
@@ -94,10 +106,20 @@ function failedThumbnail() {
       decoding="async"
       draggable="false"
     />
+    <span
+      v-if="peer && pending && !imageReady && !microPreview"
+      class="tile-pending ui-pending"
+      aria-hidden="true"
+      ><span class="ui-skeleton"
+    /></span>
     <span v-if="video" class="play"
       ><Play :size="15" fill="currentColor" aria-hidden="true"
     /></span>
-    <Image v-else-if="!image && !microPreview" :size="22" aria-hidden="true" />
+    <Image
+      v-else-if="!image && !microPreview && (!peer || !pending)"
+      :size="22"
+      aria-hidden="true"
+    />
   </button>
 </template>
 <style scoped>
@@ -115,6 +137,15 @@ function failedThumbnail() {
   background: var(--chat-soft);
   color: var(--muted);
   cursor: zoom-in;
+}
+.tile-pending {
+  position: absolute;
+  inset: 0;
+}
+.tile-pending .ui-skeleton {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 .photo-tile img {
   position: absolute;

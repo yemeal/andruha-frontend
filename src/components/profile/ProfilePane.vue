@@ -40,6 +40,7 @@ import {
 import {
   fetchMedia,
   prepareUploads,
+  profileCropFile,
   BANNER_ACCEPT,
   cropProfileBanner,
   type BannerCrop,
@@ -58,11 +59,13 @@ import BackgroundEditor from "./BackgroundEditor.vue";
 import ProfileCollection from "./ProfileCollection.vue";
 import BirthdayEditor from "./Birthday.vue";
 import type { ProfilePage } from "./titles";
+import type { GroupEditing, GroupProfile } from "./groupProfile";
+import { messagesError } from "../../messaging/http";
 import ProfileCard from "./ProfileCard.vue";
 import Appearance from "./Appearance.vue";
 import Section from "./Section.vue";
 import ChatAvatar from "../ChatAvatar.vue";
-import MediaViewer from "../MediaViewer.vue";
+import { MediaViewer } from "../../ui/deferredDialogs";
 import PresenceLabel from "../PresenceLabel.vue";
 import type { PresenceActivity } from "../../messaging/presence";
 import type { ToastKind } from "../../ui/toasts";
@@ -76,20 +79,33 @@ import {
   type BackgroundDraft,
 } from "./background.ts";
 
-const props = defineProps<{
-  profile: Profile;
-  selfPresence?: PresenceActivity;
-  presencePending?: boolean;
-  heading?: HTMLElement;
-  user: CurrentUser;
-  readAvatar: ProfileAvatarReader;
-  readBanner: ProfileBannerReader;
-  selectedTheme: Theme;
-  shiftingTheme: boolean;
-  initialSettings?: ProfileSettings;
-  logoutError?: string;
-  loggingOut?: boolean;
-}>();
+type EditorTarget =
+  | {
+      profile: Profile;
+      user: CurrentUser;
+      groupEditor?: never;
+      selectedTheme: Theme;
+    }
+  | {
+      profile: GroupProfile;
+      user?: never;
+      groupEditor: GroupEditing;
+      selectedTheme?: never;
+    };
+
+const props = defineProps<
+  EditorTarget & {
+    selfPresence?: PresenceActivity;
+    presencePending?: boolean;
+    shiftingTheme?: boolean;
+    heading?: HTMLElement;
+    readAvatar: ProfileAvatarReader;
+    readBanner: ProfileBannerReader;
+    initialSettings?: ProfileSettings;
+    logoutError?: string;
+    loggingOut?: boolean;
+  }
+>();
 const emit = defineEmits<{
   close: [];
   updated: [profile: Profile];
@@ -100,7 +116,7 @@ const emit = defineEmits<{
   logout: [];
   notice: [message: string, kind: ToastKind];
 }>();
-const stack = ref<ProfilePage[]>(["home"]);
+const stack = ref<ProfilePage[]>([props.groupEditor ? "edit" : "home"]);
 const page = computed(() => stack.value.at(-1)!);
 const direction = ref<"forward" | "back">("forward");
 const scroll = ref<HTMLElement>();
@@ -169,6 +185,10 @@ const flowPage = computed(() => {
     : undefined;
 });
 const flowProfile = computed(() => {
+  if (props.groupEditor)
+    return page.value === "banner"
+      ? (bannerEditor.value?.previewProfile ?? profile.value)
+      : profile.value;
   if (page.value === "edit")
     return { ...profile.value, display_name: draftName.value };
   if (page.value === "banner")
@@ -312,7 +332,7 @@ async function loadSettings() {
     if (!controller.signal.aborted) error.value = humanError(cause);
   }
 }
-if (!settings.value) void loadSettings();
+if (!props.groupEditor && !settings.value) void loadSettings();
 function enterEdit() {
   draftName.value = profile.value.display_name;
   draftNick.value = profile.value.username ?? "";
@@ -379,7 +399,20 @@ function handleMutationConflict(cause: unknown) {
 }
 async function writeProfile(change: ProfileChange) {
   if (!Object.keys(change).length) return true;
-  const current = profile.value;
+  if (props.groupEditor) {
+    if (!props.groupEditor.canCustomize || change.banner === undefined)
+      return false;
+    await props.groupEditor.save(
+      {
+        banner: change.banner,
+        bannerSourceId: change.banner_source_key ?? null,
+        bannerCrop: change.banner_crop ?? null,
+      },
+      controller.signal,
+    );
+    return true;
+  }
+  const current = props.profile;
   profileMutation = makeMutation(profileMutation, current.version, change);
   try {
     const saved = await updateMyProfile(
@@ -438,26 +471,38 @@ async function writeSettings(change: SettingsChange) {
     return false;
   }
 }
+function editorError(cause: unknown) {
+  if (cause instanceof MediaUploadError) return cause.message;
+  if (
+    props.groupEditor &&
+    !(cause instanceof ApiError && cause.code.startsWith("storage."))
+  )
+    return messagesError(cause);
+  return humanError(cause);
+}
 async function action(work: () => Promise<boolean>, close = true) {
   if (busy.value || retryBlocked.value) return;
   busy.value = true;
   error.value = "";
   try {
     const ok = await work();
-    if (ok) {
+    if (ok && !controller.signal.aborted) {
       busy.value = false;
       if (close) back(true);
       notify("сохранено");
     }
   } catch (cause) {
-    if (!controller.signal.aborted)
-      error.value =
-        cause instanceof MediaUploadError ? cause.message : humanError(cause);
+    if (!controller.signal.aborted) error.value = editorError(cause);
   } finally {
     busy.value = false;
   }
 }
 function saveEdit() {
+  const group = props.groupEditor;
+  if (group) {
+    void action(() => group.submit(controller.signal));
+    return;
+  }
   const current = profile.value;
   const name = draftName.value.trim();
   nameError.value = name ? "" : "введи имя.";
@@ -569,8 +614,9 @@ async function collectionFile(key: string) {
   const blob = await new Promise<Blob | null>((resolve) =>
     stage.toBlob(resolve, "image/webp", 0.94),
   );
-  if (!blob) throw new Error("не удалось открыть баннер");
-  return new File([blob], `${key}.webp`, { type: "image/webp" });
+  const file = profileCropFile(blob, true);
+  if (!file) throw new Error("не удалось открыть баннер");
+  return file;
 }
 async function frameCollection(key: string) {
   try {
@@ -600,18 +646,20 @@ async function recropBanner() {
       chooseBanner(file, "recrop-banner");
       return;
     }
-    const blob = await fetchMedia(
-      await getBannerSource(controller.signal),
-      controller.signal,
-    );
-    if (page.value !== "banner") return;
+    const blob = props.groupEditor
+      ? await props.groupEditor.source("banner", controller.signal)
+      : await fetchMedia(
+          await getBannerSource(controller.signal),
+          controller.signal,
+        );
+    if (page.value !== "banner" || controller.signal.aborted) return;
     releasePhoto();
     sourceKey.value = profile.value.banner_source_key ?? undefined;
     sourceUrl.value = URL.createObjectURL(blob);
     initialCrop.value = profile.value.banner_crop ?? undefined;
     navigate("crop", "recrop-banner");
   } catch (cause) {
-    error.value = humanError(cause);
+    error.value = editorError(cause);
   }
 }
 function commitBanner() {
@@ -706,11 +754,28 @@ async function recrop() {
     return;
   }
   try {
-    const blob = await fetchMedia(
-      await getAvatarSource(controller.signal),
-      controller.signal,
-    );
-    if (page.value !== "photo") return;
+    const current = profile.value;
+    if (props.groupEditor && !current.avatar_source_key && current.avatar_key) {
+      // После передачи владения за рамкой кадра могут быть личные данные.
+      // Новое кадрирование начинается с фото, доступного всем участникам.
+      const visible = await props.readAvatar(
+        current.user_id,
+        current.avatar_key,
+        controller.signal,
+      );
+      if (page.value !== "photo" || controller.signal.aborted) return;
+      const file = profileCropFile(visible);
+      if (file) choosePhoto(file);
+      else error.value = "не удалось открыть фото";
+      return;
+    }
+    const blob = props.groupEditor
+      ? await props.groupEditor.source("avatar", controller.signal)
+      : await fetchMedia(
+          await getAvatarSource(controller.signal),
+          controller.signal,
+        );
+    if (page.value !== "photo" || controller.signal.aborted) return;
     releasePhoto();
     sourceKey.value =
       profile.value.avatar_source_key ?? profile.value.avatar_key ?? undefined;
@@ -718,7 +783,7 @@ async function recrop() {
     initialCrop.value = profile.value.avatar_crop ?? undefined;
     navigate("crop", "recrop");
   } catch (cause) {
-    error.value = humanError(cause);
+    error.value = editorError(cause);
   }
 }
 function cropReady(file: File, crop: BannerCrop) {
@@ -747,7 +812,20 @@ function commitAvatar(remove = false) {
         sourceId = (await originalUpload.run(controller.signal)).objectId;
       objectId = (await croppedUpload.run(controller.signal)).objectId;
     }
-    const current = profile.value;
+    if (props.groupEditor) {
+      if (!props.groupEditor.canCustomize) return false;
+      await props.groupEditor.save(
+        {
+          avatarObjectId: objectId,
+          avatarSourceId: sourceId ?? null,
+          avatarCrop: remove ? null : avatarCrop.value,
+        },
+        controller.signal,
+      );
+      releasePhoto();
+      return true;
+    }
+    const current = props.profile;
     avatarMutation = makeMutation(avatarMutation, current.version, [
       objectId,
       sourceId,
@@ -826,6 +904,7 @@ const themeLabel = computed(
   () => themes.find((theme) => theme.value === props.selectedTheme)?.label,
 );
 function editMedia(page: "photo" | "banner") {
+  if (props.groupEditor && !props.groupEditor.canCustomize) return;
   if (page === "photo") enterPhoto();
   else void enterBanner();
 }
@@ -840,6 +919,7 @@ function changeWallpaper(value: string) {
   }
 }
 function editorDirty() {
+  if (props.groupEditor) return props.groupEditor.dirty;
   const current = profile.value;
   return (
     draftName.value !== current.display_name ||
@@ -874,13 +954,17 @@ function dirtyPage() {
 const confirmations = {
   avatar: [
     "удалить фото?",
-    "вместо фото в профиле и чатах появятся инициалы.",
+    props.groupEditor
+      ? "вместо фото появятся инициалы группы."
+      : "вместо фото в профиле и чатах появятся инициалы.",
     "удалить",
   ],
   birthday: ["удалить дату?", "день рождения исчезнет из профиля.", "удалить"],
   banner: [
     "удалить баннер?",
-    "баннер исчезнет из профиля. фото останется на месте.",
+    props.groupEditor
+      ? "баннер исчезнет из группы. фото останется на месте."
+      : "баннер исчезнет из профиля. фото останется на месте.",
     "удалить",
   ],
   logout: [
@@ -963,11 +1047,11 @@ function confirm() {
   <div
     class="profile-pane"
     :data-screen="page"
-    aria-label="мой профиль"
+    :aria-label="groupEditor ? 'настройки группы' : 'мой профиль'"
     @pointerdown="highlight"
     @click.capture="rememberDock"
   >
-    <div class="panel-top" aria-hidden="true" />
+    <div v-if="!groupEditor" class="panel-top" aria-hidden="true" />
     <div class="page-clip">
       <Transition
         :name="direction"
@@ -982,7 +1066,8 @@ function confirm() {
           <ProfileCard
             v-if="flowPage"
             :profile="flowProfile"
-            :email="user.email"
+            :email="user?.email"
+            :can-edit-media="groupEditor?.canCustomize ?? true"
             :read-avatar="readAvatar"
             :read-banner="readBanner"
             :qr-available="
@@ -1006,7 +1091,7 @@ function confirm() {
             @qr="openQr"
             @birthday="navigate('birthday')"
           >
-            <template #status>
+            <template v-if="!groupEditor" #status>
               <p class="peer-status">
                 <PresenceLabel
                   :activity="selfPresence"
@@ -1072,7 +1157,9 @@ function confirm() {
                 @submit.prevent="dirtyPage() ? saveEdit() : back(true)"
                 novalidate
               >
+                <slot v-if="groupEditor" name="group-fields" :busy="busy" />
                 <Section
+                  v-else
                   class="edit-fields"
                   :data-name-error="!!nameError"
                   :data-username-error="!!usernameError"
@@ -1453,7 +1540,7 @@ function confirm() {
           <Appearance
             v-else-if="page === 'appearance'"
             :themes="[...themes]"
-            :theme="selectedTheme"
+            :theme="selectedTheme ?? 'system'"
             :shifting="shiftingTheme || busy || retryBlocked"
             :wallpaper="wallpaper"
             :dirty="dirtyPage()"
@@ -1463,10 +1550,21 @@ function confirm() {
           />
           <div
             v-else-if="page === 'qr' && qrState === 'loading'"
-            class="body-stack"
+            class="body-stack qr-stack qr-loading"
             role="status"
+            aria-label="загрузка qr-кода"
+            aria-busy="true"
           >
-            загружаем qr-код…
+            <div class="qr-art ui-skeleton" aria-hidden="true" />
+            <div class="pane-section qr-actions" aria-hidden="true">
+              <div v-for="line in 3" :key="line" class="row">
+                <span class="ui-skeleton" />
+                <span class="ui-skeleton name-skeleton" />
+              </div>
+            </div>
+            <div class="action-dock" aria-hidden="true">
+              <div class="ui-skeleton" />
+            </div>
           </div>
           <div
             v-else-if="page === 'qr' && qrState === 'error'"
