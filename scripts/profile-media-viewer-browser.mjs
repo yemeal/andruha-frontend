@@ -148,6 +148,20 @@ try {
     });
     await page.goto(`${origin}/app`);
 
+    async function verifyFocusStyle(button) {
+      const style = await button.evaluate((el) => {
+        const css = getComputedStyle(el);
+        return [
+          css.outlineStyle,
+          css.userSelect ?? css.webkitUserSelect,
+          css.webkitTapHighlightColor,
+        ];
+      });
+      assert.equal(style[0], "none");
+      assert.equal(style[1], "none");
+      if (style[2]) assert.equal(style[2], "rgba(0, 0, 0, 0)");
+    }
+
     async function verifyPhoto(
       trigger,
       { label = "фото профиля", escape = false, reduced = false } = {},
@@ -173,7 +187,8 @@ try {
       await page.evaluate(() => {
         window.photoMotions = [];
       });
-      await trigger.click();
+      if (mobile) await trigger.tap();
+      else await trigger.click();
       const viewer = page.getByRole("dialog", { name: "просмотр фото" });
       await viewer.waitFor();
       const picture = viewer.getByRole("img", { name: label });
@@ -216,9 +231,15 @@ try {
         );
       } else
         assert.equal(await page.evaluate(() => window.photoMotions.length), 0);
+      const close = viewer.getByRole("button", { name: "закрыть фото" });
+      await verifyFocusStyle(close);
       if (escape) await page.keyboard.press("Escape");
-      else await viewer.getByRole("button", { name: "закрыть фото" }).click();
+      else if (mobile) await close.tap();
+      else await close.click();
       await viewer.waitFor({ state: "hidden" });
+      // WebKit скрывает dialog до события close и возврата фокуса во Vue.
+      await page.locator("dialog.photo-viewer").waitFor({ state: "detached" });
+      await verifyFocusStyle(trigger);
       await trigger.evaluate((element) => {
         if (document.activeElement !== element)
           throw Error("Фокус не возвращён к фото");

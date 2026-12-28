@@ -15,6 +15,7 @@ type Dot = {
 const card = ref<HTMLButtonElement | null>(null);
 const dust = ref<HTMLCanvasElement | null>(null);
 const revealed = ref(false);
+const ready = ref(false);
 let dots: Dot[] = [];
 let width = 0;
 let height = 0;
@@ -75,6 +76,7 @@ function start() {
 }
 
 function resize() {
+  if (!visible || revealed.value) return;
   const canvas = dust.value;
   const button = card.value;
   if (!canvas || !button) return;
@@ -137,8 +139,11 @@ onMounted(() => {
   resize();
   intersectionObserver = new IntersectionObserver(([entry]) => {
     visible = Boolean(entry?.isIntersecting);
-    if (visible) start();
-    else stop();
+    if (visible) {
+      ready.value = true;
+      resize();
+      start();
+    } else stop();
   });
   if (card.value) intersectionObserver.observe(card.value);
 });
@@ -163,14 +168,16 @@ onUnmounted(() => {
     @click="reveal"
   >
     <img
-      :src="src"
+      :src="ready || revealed ? src : undefined"
+      fetchpriority="low"
       class="meme-backdrop"
       alt=""
       aria-hidden="true"
       loading="lazy"
     />
     <img
-      :src="src"
+      :src="ready || revealed ? src : undefined"
+      fetchpriority="low"
       class="meme-image"
       :alt="revealed ? alt : ''"
       :aria-hidden="!revealed"

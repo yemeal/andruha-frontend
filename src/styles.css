@@ -1,26 +1,38 @@
 @font-face {
   font-family: Onest;
-  src: url("/fonts/onest-regular.ttf") format("truetype");
+  src: url("./fonts/onest-regular.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: Onest;
-  src: url("/fonts/onest-medium.ttf") format("truetype");
+  src: url("./fonts/onest-medium.woff2") format("woff2");
   font-weight: 500 600;
   font-display: swap;
 }
 @font-face {
   font-family: Onest;
-  src: url("/fonts/onest-bold.ttf") format("truetype");
+  src: url("./fonts/onest-bold.woff2") format("woff2");
   font-weight: 700;
   font-display: swap;
 }
 @font-face {
   font-family: Onest;
-  src: url("/fonts/onest-extrabold.ttf") format("truetype");
+  src: url("./fonts/onest-extrabold.woff2") format("woff2");
   font-weight: 800 900;
   font-display: swap;
+}
+/* Сохраняет две строки заголовка до загрузки Onest на узком экране. */
+@font-face {
+  font-family: HeroFallback;
+  src: local("Arial Bold"), local("Roboto Bold"), local("Arial");
+  font-weight: 800;
+  size-adjust: 86%;
+}
+@media (min-width: 350px) and (max-width: 430px) {
+  .hero-copy h1 {
+    font-family: Onest, HeroFallback, Arial, sans-serif;
+  }
 }
 :root {
   font-family: Onest, Arial, sans-serif;
@@ -306,6 +318,7 @@ textarea {
   color: #f3f2ff;
 }
 .hero-cta {
+  min-height: 68px;
   display: flex;
   align-items: center;
   margin-top: 42px;
@@ -1165,7 +1178,11 @@ textarea {
     font-size: 16px;
     margin-top: 21px;
   }
+  .header-actions {
+    min-height: 44px;
+  }
   .hero-cta {
+    min-height: 60px;
     margin-top: 27px;
   }
   .primary-cta {

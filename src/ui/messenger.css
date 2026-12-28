@@ -278,7 +278,7 @@
 .chat-info-sheet:hover > .resize-grip::before {
   opacity: 0.32;
 }
-.resize-grip:is(:focus-visible, :hover, :active, .is-dragging)::before {
+.resize-grip:is(:hover, :active, .is-dragging)::before {
   background-color: var(--violet-dark);
   opacity: 1;
   transform: scaleY(1.18);
@@ -1249,8 +1249,9 @@ button.chat-summary:active .chat-avatar {
   min-height: 44px;
 }
 .message-row.saved-search-match .message-bubble {
-  outline: 2px solid var(--violet-dark);
-  outline-offset: 3px;
+  box-shadow:
+    var(--chat-glass-rim),
+    0 4px 18px rgb(34 36 68 / 24%);
 }
 .mobile-back {
   display: none;

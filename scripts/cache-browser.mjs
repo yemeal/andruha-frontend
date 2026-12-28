@@ -113,6 +113,23 @@ async function checkMediaLimits() {
     oversized: false,
     revoked: [0, 0, 0],
   });
+  const timeout = await page.evaluate(async () => {
+    const { createBrowserCache } = await import("/cache.js");
+    navigator.storage.estimate = () => new Promise(() => {});
+    const cache = createBrowserCache("stalled", () => {});
+    const key = ["chat", "message", "file"];
+    const result = await Promise.race([
+      cache.get(key).then((value) => value === undefined),
+      new Promise((resolve) => setTimeout(() => resolve(false), 2500)),
+    ]);
+    cache.close(true);
+    return result;
+  });
+  assert.equal(
+    timeout,
+    true,
+    "Зависание дискового кеша не должно блокировать загрузку",
+  );
   await page.close();
   console.log(
     "PASS квота браузера, вытеснение по давности, замена и удаление в двух соединениях",
