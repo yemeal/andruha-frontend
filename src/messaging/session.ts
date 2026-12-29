@@ -1954,7 +1954,7 @@ export function createMessagingSession(sessionExpired: () => void) {
     watchPresence();
     watchListPresence(visibleDirects);
     if (document.hidden || !navigator.onLine) return;
-    profileMedia.retryAvatars(event.type === "online");
+    profileMedia.retryMedia(event.type === "online");
     realtime.connect();
     if (
       realtime.canSync &&

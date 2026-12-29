@@ -528,12 +528,37 @@ export function saveAttachment(blob: Blob, attachment?: Attachment) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Ошибка самого хранилища, а не проверки доступа в API приложения.
+export class MediaDownloadError extends Error {
+  constructor(
+    public status: number,
+    public retryAt = 0,
+  ) {
+    super(`GET ${status}`);
+  }
+}
+
 export async function fetchMedia(ticket: DownloadTicket, signal: AbortSignal) {
-  const response = await fetch(ticket.url, {
-    ...signedRequest,
-    signal,
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`GET ${response.status}`);
-  return response.blob();
+  try {
+    const response = await fetch(ticket.url, {
+      ...signedRequest,
+      signal,
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      const retryAfter = response.headers.get("Retry-After");
+      const retryAt =
+        retryAfter === null
+          ? 0
+          : /^\d+$/.test(retryAfter)
+            ? Date.now() + Number(retryAfter) * 1000
+            : Date.parse(retryAfter) || 0;
+      throw new MediaDownloadError(response.status, retryAt);
+    }
+    return await response.blob();
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof MediaDownloadError) throw error;
+    throw new MediaDownloadError(0);
+  }
 }

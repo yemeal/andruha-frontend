@@ -59,6 +59,14 @@ watch(
     requestFailed.value = false;
     if (!objectId) return;
     const controller = new AbortController();
+    let displayed: Blob | undefined;
+    function show(blob?: Blob) {
+      if (controller.signal.aborted || (blob && blob === displayed)) return;
+      if (bannerImage.value) URL.revokeObjectURL(bannerImage.value);
+      displayed = blob;
+      bannerImage.value = blob ? URL.createObjectURL(blob) : "";
+      requestFailed.value = !blob;
+    }
     cleanup(() => {
       controller.abort();
       if (bannerImage.value) URL.revokeObjectURL(bannerImage.value);
@@ -70,11 +78,11 @@ watch(
         objectId,
         still,
         controller.signal,
+        show,
       );
-      if (!controller.signal.aborted)
-        bannerImage.value = URL.createObjectURL(blob);
+      show(blob);
     } catch {
-      if (!controller.signal.aborted) requestFailed.value = true;
+      show();
     }
   },
   { immediate: true },
@@ -157,7 +165,8 @@ async function updateBannerReady(event: Event) {
     try {
       await image.decode();
     } catch {
-      ready = false;
+      // Как у аватара: прерванный decode в WebKit не отменяет успешный load.
+      ready = image.complete && image.naturalWidth > 0;
     }
   }
   if (src !== displayedSrc.value || !image.isConnected) return;
