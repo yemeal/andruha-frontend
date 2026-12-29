@@ -36,9 +36,9 @@ const loadingPhoto = computed(
     !photoReady.value &&
     !photoFailed.value,
 );
-watch(source, () => {
+watch(source, (url) => {
   photoReady.value = false;
-  photoFailed.value = false;
+  if (url) photoFailed.value = false;
 });
 watch(
   [
@@ -48,6 +48,8 @@ watch(
     () => props.profileAvatarKey,
     () => props.profileUserId,
     () => props.src,
+    () => props.readProfileAvatar,
+    () => props.readGroupAvatar,
   ],
   ([element, objectId, id, key, userId, preview], _, cleanup) => {
     const groupLoader = props.readGroupAvatar;
@@ -60,6 +62,14 @@ watch(
     )
       return;
     const controller = new AbortController();
+    let displayed: Blob | undefined;
+    function show(blob?: Blob) {
+      if (controller.signal.aborted || (blob && blob === displayed)) return;
+      if (avatarUrl.value) URL.revokeObjectURL(avatarUrl.value);
+      displayed = blob;
+      avatarUrl.value = blob ? URL.createObjectURL(blob) : "";
+      photoFailed.value = !blob;
+    }
     const observer = new IntersectionObserver(async (entries) => {
       // При выезде панели браузер может прислать оба состояния за один кадр.
       if (!entries.at(-1)?.isIntersecting) return;
@@ -68,11 +78,10 @@ watch(
         const blob =
           objectId && groupLoader
             ? await groupLoader(id, controller.signal)
-            : await profileLoader!(userId || id, key!, controller.signal);
-        if (!controller.signal.aborted)
-          avatarUrl.value = URL.createObjectURL(blob);
+            : await profileLoader!(userId || id, key!, controller.signal, show);
+        show(blob);
       } catch {
-        if (!controller.signal.aborted) photoFailed.value = true;
+        show();
       }
     });
     observer.observe(element);
@@ -93,7 +102,8 @@ async function updatePhotoReady(event: Event) {
     try {
       await image.decode();
     } catch {
-      ready = false;
+      // Не прячем уже загруженное фото из-за прерванного decode.
+      ready = image.complete && image.naturalWidth > 0;
     }
   }
   if (image !== photo.value) return;
