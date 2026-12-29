@@ -721,7 +721,6 @@ select,
 }
 .media-example .photo-tile { cursor: zoom-in; }
 .media-example .photo-tile:hover img { filter: brightness(0.92); }
-.media-example .photo-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .media-example .photo-tile img,
 .demo-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .demo-cover { background: #b7dbe3; }

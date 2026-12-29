@@ -305,7 +305,7 @@ function openViewer() {
   color: inherit;
   background: #ffffff21;
 }
-.message-mention:is(:focus-visible, [aria-describedby]) {
+.message-mention[aria-describedby] {
   background: color-mix(in srgb, currentColor 18%, transparent);
 }
 .publication {

@@ -183,11 +183,45 @@ button[data-ui-button="danger"]:hover:not(:disabled) {
   background-color: var(--ui-error-fill);
 }
 
-:where(button, input, textarea, select, a, [tabindex="-1"]) {
+/* Возврат фокуса из dialog не должен оставлять рамку на контроле. */
+:root {
   -webkit-tap-highlight-color: transparent;
 }
-:where(button, input, textarea, select, a, dialog, [tabindex="-1"]):focus {
+:focus {
   outline: none;
+}
+:where(
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="slider"],
+  summary,
+  label,
+  [data-ui-button],
+  nav,
+  svg,
+  img
+),
+#root {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(
+  input,
+  textarea,
+  [contenteditable="true"],
+  [contenteditable="plaintext-only"],
+  .message-text,
+  .profile-email,
+  .profile-username
+) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   [data-ui-field]:not([data-ui-field="composer"]),

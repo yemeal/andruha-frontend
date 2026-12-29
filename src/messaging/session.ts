@@ -1949,11 +1949,12 @@ export function createMessagingSession(sessionExpired: () => void) {
     }
   }
 
-  function refreshOnReturn() {
+  function refreshOnReturn(event: Event) {
     watchTyping();
     watchPresence();
     watchListPresence(visibleDirects);
     if (document.hidden || !navigator.onLine) return;
+    profileMedia.retryAvatars(event.type === "online");
     realtime.connect();
     if (
       realtime.canSync &&

@@ -529,11 +529,6 @@ onBeforeUnmount(() => {
 .video-action svg {
   filter: drop-shadow(0 1px 2px #0004);
 }
-.video-controls button:focus-visible,
-.video-controls input:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: -2px;
-}
 .video-action[aria-pressed="true"],
 .video-action[aria-expanded="true"] {
   background-color: #ffffff24;
