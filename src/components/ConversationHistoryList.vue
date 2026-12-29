@@ -12,11 +12,11 @@ import {
   ref,
   TransitionGroup,
   watch,
-  type ComponentPublicInstance,
+  type ObjectDirective,
 } from "vue";
 import type { HistoryMessage } from "../messaging/presentation";
 
-const OVERSCAN = 6;
+const OVERSCAN = 4;
 const MESSAGE_GROUP_INTERVAL = 5 * 60 * 1000;
 const dateFormat = new Intl.DateTimeFormat("ru", {
   day: "numeric",
@@ -196,13 +196,22 @@ const entries = computed(() =>
     : props.messages.map((_, index) => renderEntry(index)),
 );
 
-function measureRow(element: Element | ComponentPublicInstance | null) {
-  if (props.virtual) {
-    virtualizer.value.measureElement(
-      element instanceof HTMLElement ? element : null,
-    );
-  }
-}
+// Директива подключает ResizeObserver после вставки всей порции в DOM.
+// Переиспользованные строки уже наблюдаются и не требуют повторного замера.
+let cleanupQueued = false;
+const vMeasureRow: ObjectDirective<HTMLElement> = {
+  mounted(element) {
+    if (props.virtual) virtualizer.value.measureElement(element);
+  },
+  unmounted() {
+    if (!props.virtual || cleanupQueued) return;
+    cleanupQueued = true;
+    queueMicrotask(() => {
+      cleanupQueued = false;
+      virtualizer.value.measureElement(null);
+    });
+  },
+};
 
 function updateGeometry() {
   if (!props.virtual || !list.value || !props.viewport) return;
@@ -291,7 +300,7 @@ onUnmounted(() => {
       <div
         v-for="entry in entries"
         :key="entry.message.key"
-        :ref="measureRow"
+        v-measure-row
         class="history-entry"
         :class="{
           'history-entry-continues': !entry.endsRun,

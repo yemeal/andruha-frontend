@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { journalSocket } from "./journal-fixture.mjs";
 
 const origin = process.argv[2] ?? "http://127.0.0.1:5175";
@@ -76,36 +76,40 @@ async function swipe(locator, startX, endX) {
   await locator.evaluate(
     (element, [from, to]) => {
       const rect = element.getBoundingClientRect();
-      const touch = (x) =>
-        new Touch({
+      function dispatch(type, x) {
+        const point = {
           identifier: 1,
           target: element,
           clientX: x,
           clientY: rect.y + rect.height / 2,
+        };
+        const init = { bubbles: true, cancelable: type === "touchend" };
+        const lists = (touch) => ({
+          touches: type === "touchstart" ? [touch] : [],
+          changedTouches: [touch],
         });
-      element.dispatchEvent(
-        new TouchEvent("touchstart", {
-          bubbles: true,
-          touches: [touch(from)],
-          changedTouches: [touch(from)],
-        }),
-      );
-      element.dispatchEvent(
-        new TouchEvent("touchend", {
-          bubbles: true,
-          cancelable: true,
-          changedTouches: [touch(to)],
-          touches: [],
-        }),
-      );
+        // В WebKit Touch не поддерживает вызов через new.
+        let event;
+        try {
+          event = new TouchEvent(type, { ...init, ...lists(new Touch(point)) });
+        } catch {
+          event = Object.assign(new Event(type, init), lists(point));
+        }
+        element.dispatchEvent(event);
+      }
+      dispatch("touchstart", from);
+      dispatch("touchend", to);
     },
     [startX, endX],
   );
 }
 
-const browser = await chromium.launch({
-  channel: process.env.ANDRUHA_BROWSER_CHANNEL || "chrome",
-});
+const browser =
+  process.env.PROFILE_ENGINE === "webkit"
+    ? await webkit.launch()
+    : await chromium.launch({
+        channel: process.env.ANDRUHA_BROWSER_CHANNEL || "chrome",
+      });
 try {
   for (const mobile of [false, true]) {
     const context = await browser.newContext({
@@ -228,7 +232,8 @@ try {
       name: "открыть фото фото-1.png",
       exact: true,
     });
-    await first.click();
+    if (mobile) await first.tap();
+    else await first.click();
     const viewer = page.getByRole("dialog", {
       name: "просмотр фото",
       exact: true,
@@ -257,11 +262,28 @@ try {
     await waitFrame(1);
     await viewer.getByRole("button", { name: "предыдущее фото" }).click();
     await waitFrame(18);
-    await viewer.getByRole("button", { name: "закрыть фото" }).click();
+    const close = viewer.getByRole("button", { name: "закрыть фото" });
+    assert.equal(
+      await close.evaluate((el) => getComputedStyle(el).outlineStyle),
+      "none",
+    );
+    if (mobile) await close.tap();
+    else await close.click();
     await viewer.waitFor({ state: "detached" });
+    await page.waitForFunction(
+      (key) => document.activeElement?.dataset.sharedItem === key,
+      `${secondPage[2].messageId}/0`,
+      { timeout: 3000 },
+    );
     assert.equal(
       await page.evaluate(() => document.activeElement?.dataset.sharedItem),
       `${secondPage[2].messageId}/0`,
+    );
+    assert.equal(
+      await page.evaluate(
+        () => getComputedStyle(document.activeElement).outlineStyle,
+      ),
+      "none",
     );
     assert.ok(await page.locator(".shared-content.tabs-pinned").count());
     if (mobile) await swipe(page.locator(".shared-menu"), 280, 100);

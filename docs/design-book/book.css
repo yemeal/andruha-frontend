@@ -1,24 +1,24 @@
 @font-face {
   font-family: Onest;
-  src: url("../../public/fonts/onest-regular.ttf") format("truetype");
+  src: url("../../src/fonts/onest-regular.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: Onest;
-  src: url("../../public/fonts/onest-medium.ttf") format("truetype");
+  src: url("../../src/fonts/onest-medium.woff2") format("woff2");
   font-weight: 500 600;
   font-display: swap;
 }
 @font-face {
   font-family: Onest;
-  src: url("../../public/fonts/onest-bold.ttf") format("truetype");
+  src: url("../../src/fonts/onest-bold.woff2") format("woff2");
   font-weight: 700;
   font-display: swap;
 }
 @font-face {
   font-family: Onest;
-  src: url("../../public/fonts/onest-extrabold.ttf") format("truetype");
+  src: url("../../src/fonts/onest-extrabold.woff2") format("woff2");
   font-weight: 800 900;
   font-display: swap;
 }
@@ -721,7 +721,6 @@ select,
 }
 .media-example .photo-tile { cursor: zoom-in; }
 .media-example .photo-tile:hover img { filter: brightness(0.92); }
-.media-example .photo-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .media-example .photo-tile img,
 .demo-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .demo-cover { background: #b7dbe3; }

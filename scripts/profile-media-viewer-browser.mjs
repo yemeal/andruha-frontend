@@ -57,6 +57,9 @@ const browser = await engine.launch(
 try {
   for (const mobile of [false, true]) {
     let remoteAvatarVisible = true;
+    let peerTickets = 0;
+    let peerFiles = 0;
+    let peerTicketStatus = 200;
     const context = await browser.newContext({
       viewport: mobile
         ? { width: 390, height: 844 }
@@ -69,12 +72,20 @@ try {
     await context.routeWebSocket(/\/ws(?:[/?]|$)/, (ws) => journalSocket(ws));
     await context.route("**/api/**", (route) => {
       const path = new URL(route.request().url()).pathname;
+      const peerTicket = path === `/api/v1/profiles/${peerId}/avatar/download`;
+      if (peerTicket) {
+        peerTickets++;
+        const status = peerTicketStatus;
+        if (status === 0) return route.abort("internetdisconnected");
+        if (status === 503) peerTicketStatus = 200;
+        if (status !== 200) return route.fulfill({ status, json: {} });
+      }
       const visiblePeer = {
         ...peer,
         avatar_key: remoteAvatarVisible ? avatar : null,
       };
       const ticket = {
-        url: `${origin}/art/fox-front.webp`,
+        url: `${origin}/art/fox-front.webp${peerTicket ? "?peer" : ""}`,
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       };
       const data = {
@@ -109,6 +120,9 @@ try {
       });
     });
     const page = await context.newPage();
+    page.on("request", (request) => {
+      if (request.url().endsWith("fox-front.webp?peer")) peerFiles++;
+    });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(() => {
@@ -148,6 +162,20 @@ try {
     });
     await page.goto(`${origin}/app`);
 
+    async function verifyFocusStyle(button) {
+      const style = await button.evaluate((el) => {
+        const css = getComputedStyle(el);
+        return [
+          css.outlineStyle,
+          css.userSelect ?? css.webkitUserSelect,
+          css.webkitTapHighlightColor,
+        ];
+      });
+      assert.equal(style[0], "none");
+      assert.equal(style[1], "none");
+      if (style[2]) assert.equal(style[2], "rgba(0, 0, 0, 0)");
+    }
+
     async function verifyPhoto(
       trigger,
       { label = "фото профиля", escape = false, reduced = false } = {},
@@ -173,7 +201,8 @@ try {
       await page.evaluate(() => {
         window.photoMotions = [];
       });
-      await trigger.click();
+      if (mobile) await trigger.tap();
+      else await trigger.click();
       const viewer = page.getByRole("dialog", { name: "просмотр фото" });
       await viewer.waitFor();
       const picture = viewer.getByRole("img", { name: label });
@@ -216,9 +245,15 @@ try {
         );
       } else
         assert.equal(await page.evaluate(() => window.photoMotions.length), 0);
+      const close = viewer.getByRole("button", { name: "закрыть фото" });
+      await verifyFocusStyle(close);
       if (escape) await page.keyboard.press("Escape");
-      else await viewer.getByRole("button", { name: "закрыть фото" }).click();
+      else if (mobile) await close.tap();
+      else await close.click();
       await viewer.waitFor({ state: "hidden" });
+      // WebKit скрывает dialog до события close и возврата фокуса во Vue.
+      await page.locator("dialog.photo-viewer").waitFor({ state: "detached" });
+      await verifyFocusStyle(trigger);
       await trigger.evaluate((element) => {
         if (document.activeElement !== element)
           throw Error("Фокус не возвращён к фото");
@@ -268,12 +303,78 @@ try {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await back.click();
     await page.locator(".profile-pane").waitFor({ state: "detached" });
-    await page.locator(`[data-dialog-id="${directId}"]`).click();
-    await verifyPhoto(page.locator(".header-portrait"), {
+    const row = page.locator(`.chat-item[data-dialog-id="${directId}"]`);
+    const header = page.locator(".header-portrait");
+    const portrait = page.locator(".peer-pane .portrait-photo");
+    await row.locator("img.photo-ready").waitFor();
+    assert.deepEqual([peerTickets, peerFiles], [1, 1]);
+    // У строки уже есть фото. При открытии чата повторная проверка
+    // доступа на мгновение недоступна, а сам файл всё ещё тот же.
+    async function expireAccess() {
+      await page.evaluate(() => {
+        const now = Date.now;
+        Date.now = () => now() + 61_000;
+      });
+    }
+    await expireAccess();
+    peerTicketStatus = 503;
+    if (mobile) await row.tap();
+    else await row.click();
+    await header.locator("img.photo-ready").waitFor({ timeout: 4000 });
+    await verifyPhoto(header, {
       label: "фото собеседника",
     });
     await page.locator(".chat-summary").click();
     await verifyPhoto(page.locator(".peer-pane button.portrait-photo"));
+    assert.deepEqual([peerTickets, peerFiles], [3, 1]);
+    await page.locator(".peer-pane .peer-close").click();
+    await portrait.waitFor({ state: "detached" });
+    // Потеря связи длится дольше повтора. При возвращении сети карточка
+    // остаётся открытой, все копии должны восстановиться без навигации.
+    await expireAccess();
+    peerTicketStatus = 0;
+    await page.locator(".chat-summary").click();
+    await header.locator("img").waitFor({ state: "detached", timeout: 4000 });
+    assert.deepEqual([peerTickets, peerFiles], [5, 1]);
+    peerTicketStatus = 200;
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await portrait.locator("img.photo-ready").waitFor({ timeout: 4000 });
+    await header.locator("img.photo-ready").waitFor({ state: "attached" });
+    await row.locator("img.photo-ready").waitFor({ state: "attached" });
+    assert.deepEqual([peerTickets, peerFiles], [6, 1]);
+    await page.locator(".peer-pane .peer-close").click();
+    await portrait.waitFor({ state: "detached" });
+    // Сервер отозвал доступ при прежнем ключе. Уже открытые копии
+    // должны исчезнуть, а следующая успешная проверка обновляет их все.
+    await expireAccess();
+    peerTicketStatus = 403;
+    await page.locator(".chat-summary").click();
+    await portrait
+      .locator(".chat-avatar:not(.photo-loading) > span")
+      .first()
+      .waitFor();
+    await header.locator("img").waitFor({ state: "detached", timeout: 4000 });
+    assert.equal(await row.locator("img").count(), 0);
+    assert.deepEqual([peerTickets, peerFiles], [7, 1]);
+    await page.locator(".peer-pane .peer-close").click();
+    await portrait.waitFor({ state: "detached" });
+    peerTicketStatus = 200;
+    // Успешный load при отклонённом decode не должен заменять фото буквой.
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = function () {
+        return this.closest(".chat-avatar") && this.naturalWidth
+          ? Promise.reject(
+              new DOMException("decode interrupted", "EncodingError"),
+            )
+          : decode.call(this);
+      };
+    });
+    await page.locator(".chat-summary").click();
+    await portrait.locator("img.photo-ready").waitFor();
+    await header.locator("img.photo-ready").waitFor({ state: "attached" });
+    if (!mobile) await row.locator("img.photo-ready").waitFor();
+    assert.deepEqual([peerTickets, peerFiles], [8, 2]);
     await page.locator(".peer-pane .peer-close").click();
     remoteAvatarVisible = false;
     await page.goto(`${origin}/app`);

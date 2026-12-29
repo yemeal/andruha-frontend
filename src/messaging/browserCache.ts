@@ -14,6 +14,7 @@ const MEDIA_AGE = 30 * 24 * 60 * 60 * 1000;
 // У файлов составные ключи. Числовой ключ зарезервирован для счётчиков.
 const MEDIA_TOTALS = 0;
 const OPEN_TIMEOUT = 1500;
+const MEDIA_READ_TIMEOUT = 650;
 
 type OriginalKey = [dialogId: string, messageId: string, objectId: string];
 // Старые оригиналы и локальные миниатюры остаются доступны без миграции.
@@ -175,17 +176,40 @@ export function createBrowserCache(ownerId: string, onDeleted: () => void) {
     return transaction([MEDIA, USAGE], "readwrite", (tx) => action(tx, bytes));
   }
 
-  function getEntry(key: MediaKey) {
-    return mediaTransaction(async (tx) => {
+  // В WebKit чтение может встать в очередь за зависшей записью Blob.
+  // Пока очередь не оживёт, используем память и штатный сетевой путь.
+  let blockedReads = 0;
+  async function getEntry(key: MediaKey) {
+    if (blockedReads) return;
+    let timedOut = false;
+    let timer: number | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = window.setTimeout(() => {
+        timedOut = true;
+        blockedReads++;
+        resolve(undefined);
+      }, MEDIA_READ_TIMEOUT);
+    });
+    const cached = mediaTransaction(async (tx) => {
+      if (timedOut) return;
       const usage = tx.objectStore(USAGE);
       const entry: Usage | undefined = await read(usage.get(key));
-      if (!entry || entry.used < Date.now() - MEDIA_AGE) return;
+      if (timedOut || !entry || entry.used < Date.now() - MEDIA_AGE) return;
       const blob: Blob | undefined = await read(tx.objectStore(MEDIA).get(key));
-      if (!(blob instanceof Blob) || !blob.size || blob.size !== entry.size)
+      if (
+        timedOut ||
+        !(blob instanceof Blob) ||
+        !blob.size ||
+        blob.size !== entry.size
+      )
         return;
       usage.put({ ...entry, used: Date.now() });
       return { blob, authorizedAt: entry.authorizedAt ?? 0 };
+    }).finally(() => {
+      window.clearTimeout(timer);
+      if (timedOut) blockedReads--;
     });
+    return Promise.race([cached, timeout]);
   }
 
   return {
@@ -245,6 +269,7 @@ export function createBrowserCache(ownerId: string, onDeleted: () => void) {
       return (await getEntry(key))?.blob;
     },
     put(key: MediaKey, blob: Blob, authorizedAt?: number) {
+      if (blockedReads) return Promise.resolve();
       return mediaTransaction(async (tx, bytes) => {
         if (!blob.size || blob.size > bytes) return;
         const usage = tx.objectStore(USAGE);

@@ -210,10 +210,27 @@ try {
     const history = page.locator("[data-history-message]");
     await page.locator('[data-history-message="message-319"]').waitFor();
     assert.equal(await history.count(), 80);
+    const anchor = page.locator('[data-history-message="message-240"]');
+    await viewport.evaluate((el) => (el.scrollTop = 0));
+    const top = await anchor.evaluate((el) => el.getBoundingClientRect().top);
     await page.locator(".history-action").click();
     if (!measureOnly) {
       await page.locator(".history-list-virtual").waitFor();
-      await page.locator('[data-history-message="message-240"]').waitFor();
+      await anchor.waitFor();
+      const delta = await anchor.evaluate(async (el, initial) => {
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        return Math.abs(el.getBoundingClientRect().top - initial);
+      }, top);
+      assert.ok(delta < 6, "При догрузке смещение строки " + delta + " px");
+      assert.equal(
+        await anchor
+          .locator(".message-text")
+          .first()
+          .evaluate((el) => getComputedStyle(el).userSelect),
+        "text",
+      );
       assert.ok((await history.count()) < 60);
       await viewport.evaluate((el) => (el.scrollTop = 0));
       await page.locator('[data-history-message="message-160"]').waitFor();

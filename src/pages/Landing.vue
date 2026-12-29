@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from "vue";
 import { RouterLink } from "vue-router";
-import Lenis from "lenis";
+import type Lenis from "lenis";
 import { ArrowDown, Menu } from "@lucide/vue";
-import { getCurrentUser } from "../api";
+import { checkSession, passSession } from "../sessionCheck";
 import DialogueSwipeGame from "../components/DialogueSwipeGame.vue";
 import MemeSpoiler from "../components/MemeSpoiler.vue";
 import { backSwipe, mobileLayout } from "../ui/mobileNavigation";
@@ -128,6 +128,7 @@ const overFox = ref(false);
 const foodNearFox = ref(false);
 const foxEating = ref(false);
 let lenis: Lenis | null = null;
+let disposed = false;
 let frame = 0;
 let observer: IntersectionObserver | null = null;
 let speechTimer = 0;
@@ -431,9 +432,11 @@ function tick(time: number) {
   frame = requestAnimationFrame(tick);
 }
 onMounted(() => {
-  getCurrentUser()
-    .then(() => {
-      isAuthenticated.value = true;
+  checkSession()
+    .then((user) => {
+      if (disposed) return;
+      if (user) passSession(user);
+      isAuthenticated.value = !!user;
     })
     .catch(() => {
       isAuthenticated.value = false;
@@ -500,6 +503,7 @@ onMounted(() => {
     boardObserver.observe(board.value);
   }
   speechTimer = window.setInterval(() => {
+    if (!gameActive || document.hidden) return;
     const index = snacks.value.findIndex(
       (snack) => snack.id === activeSpeaker.value,
     );
@@ -507,12 +511,21 @@ onMounted(() => {
     phraseCycle.value += 1;
   }, 2800);
   if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    lenis = new Lenis({
-      duration: 1.18,
-      smoothWheel: true,
-      wheelMultiplier: 0.85,
-    });
-    frame = requestAnimationFrame(tick);
+    if (!mobileLayout.matches && window.matchMedia("(pointer: fine)").matches) {
+      void import("lenis")
+        .then(({ default: Lenis }) => {
+          if (disposed) return;
+          lenis = new Lenis({
+            duration: 1.18,
+            smoothWheel: true,
+            wheelMultiplier: 0.85,
+          });
+          frame = requestAnimationFrame(tick);
+        })
+        .catch(() => {
+          /* Оставляем нативную прокрутку. */
+        });
+    }
     observer = new IntersectionObserver(
       (entries) =>
         entries.forEach((entry) => {
@@ -529,6 +542,7 @@ onMounted(() => {
   }
 });
 onUnmounted(() => {
+  disposed = true;
   moveTimers.forEach(window.clearTimeout);
   boardObserver?.disconnect();
   gameObserver?.disconnect();
@@ -610,16 +624,22 @@ onUnmounted(() => {
         <div class="hero-art">
           <div class="orbit orbit-one" />
           <div class="orbit orbit-two" />
-          <img
-            src="/art/fox-hero.webp"
-            srcset="/art/fox-hero-720.webp 720w, /art/fox-hero.webp 1254w"
-            sizes="(max-width: 430px) 490px, (max-width: 780px) 550px, (max-width: 1150px) 68vw, min(57vw, 930px)"
-            width="1254"
-            height="1254"
-            fetchpriority="high"
-            alt="белоснежный мелованный лис сидит с хвостом позади туловища"
-            class="hero-fox"
-          />
+          <picture>
+            <source
+              media="(max-width: 430px)"
+              srcset="/art/fox-hero-720.webp"
+            />
+            <img
+              src="/art/fox-hero.webp"
+              srcset="/art/fox-hero-720.webp 720w, /art/fox-hero.webp 1254w"
+              sizes="(max-width: 780px) 550px, (max-width: 1150px) 68vw, min(57vw, 930px)"
+              width="1254"
+              height="1254"
+              fetchpriority="high"
+              alt="белоснежный мелованный лис сидит с хвостом позади туловища"
+              class="hero-fox"
+            />
+          </picture>
           <div class="fox-note">я не подслушиваю. ну... почти)</div>
         </div>
         <a tabindex="-1" class="scroll-cue" href="#feeling"
@@ -735,6 +755,7 @@ onUnmounted(() => {
                 alt=""
                 draggable="false"
                 loading="lazy"
+                fetchpriority="low"
               />
               <img
                 class="beetle-frame beetle-frame-two"
@@ -742,6 +763,7 @@ onUnmounted(() => {
                 alt=""
                 draggable="false"
                 loading="lazy"
+                fetchpriority="low"
               />
               <img
                 class="beetle-frame beetle-frame-three"
@@ -749,6 +771,7 @@ onUnmounted(() => {
                 alt=""
                 draggable="false"
                 loading="lazy"
+                fetchpriority="low"
               />
             </template>
             <img
@@ -757,6 +780,7 @@ onUnmounted(() => {
               alt=""
               draggable="false"
               loading="lazy"
+              fetchpriority="low"
             />
           </span>
         </button>
@@ -777,6 +801,7 @@ onUnmounted(() => {
             src="/art/fox-front.webp"
             alt="белоснежный лис ждёт угощения"
             loading="lazy"
+            fetchpriority="low"
           />
           <img
             class="fox-sprite-open"
@@ -784,6 +809,7 @@ onUnmounted(() => {
             alt=""
             aria-hidden="true"
             loading="lazy"
+            fetchpriority="low"
           />
         </div>
         <div v-if="feedback" class="game-feedback" role="status">
@@ -813,6 +839,7 @@ onUnmounted(() => {
           height="840"
           alt="андрюха свернулся клубком и отдыхает"
           loading="lazy"
+          fetchpriority="low"
         />
       </div>
     </section>

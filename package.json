@@ -14,6 +14,7 @@
     "test:browser": "node scripts/m4-browser.mjs",
     "typecheck": "vue-tsc --noEmit",
     "format:check": "prettier --check src tests scripts index.html vite.config.ts tsconfig.json package.json README.md",
+    "test:entry": "node scripts/entry-browser.mjs",
     "test:performance": "node scripts/performance-browser.mjs"
   },
   "dependencies": {
@@ -23,7 +24,8 @@
     "mediabunny": "1.66.7",
     "minisearch": "7.2.0",
     "vue": "^3.5.48",
-    "vue-router": "^5.7.7"
+    "vue-router": "^5.7.7",
+    "web-vitals": "6.2.3"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
