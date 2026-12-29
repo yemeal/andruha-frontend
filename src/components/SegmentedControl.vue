@@ -113,10 +113,6 @@ async function select(value: Value, event: Event) {
 .segmented-option:has(input:checked) {
   color: var(--ink);
 }
-.segmented-option:has(input:focus-visible) {
-  outline: 2px solid var(--violet-dark);
-  outline-offset: -2px;
-}
 .segmented-option:has(input:disabled) {
   cursor: not-allowed;
   opacity: 0.6;

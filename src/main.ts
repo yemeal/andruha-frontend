@@ -1,20 +1,45 @@
 import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
-import { getCurrentUser } from "./api";
+import { humanError } from "./api";
+import type { RouteLocationNormalized } from "vue-router";
+import {
+  appQuery,
+  checkSession,
+  passSession,
+  resetSessionCheck,
+} from "./sessionCheck";
+import { observeVitals, startChatLoad } from "./vitals";
 import "./styles.css";
 import "./ui/controls.css";
 
 const loadAuth = () => import("./pages/Auth.vue");
 
-async function guestOnly() {
-  try {
-    await getCurrentUser();
-  } catch {
-    return;
+async function guestOnly(to: RouteLocationNormalized) {
+  const user = await checkSession().catch(() => null);
+  if (user) {
+    passSession(user);
+    return { path: "/app", query: appQuery(to.query), replace: true };
   }
-  return { path: "/app", replace: true };
 }
+
+async function requireSession(
+  to: RouteLocationNormalized,
+  from: RouteLocationNormalized,
+) {
+  startChatLoad(!from.matched.length);
+  try {
+    const user = await checkSession(true);
+    if (!user)
+      return { path: "/login", query: appQuery(to.query), replace: true };
+    to.meta.initialUser = user;
+  } catch (cause) {
+    // Сетевой сбой не завершает сессию. Оставляем адрес и предлагаем повторить.
+    to.meta.sessionError = humanError(cause);
+  }
+}
+
+window.addEventListener("pagehide", () => resetSessionCheck());
 
 const router = createRouter({
   history: createWebHistory(),
@@ -32,7 +57,11 @@ const router = createRouter({
       props: { kind: "register" },
       beforeEnter: guestOnly,
     },
-    { path: "/app", component: () => import("./pages/Messenger.vue") },
+    {
+      path: "/app",
+      beforeEnter: requireSession,
+      component: () => import("./pages/Messenger.vue"),
+    },
   ],
   scrollBehavior() {
     return { top: 0 };
@@ -40,3 +69,4 @@ const router = createRouter({
 });
 
 createApp(App).use(router).mount("#root");
+if (import.meta.env.PROD) observeVitals();

@@ -20,6 +20,119 @@ before(async () => {
 });
 after(() => vite?.close());
 
+test("после временного сбоя аватар повторно проверяется один раз для всех экранов", async (t) => {
+  let time = 0;
+  t.mock.method(Date, "now", () => time);
+  let tickets = 0;
+  let files = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (!url.startsWith("/api/")) {
+      files++;
+      return new Response("photo");
+    }
+    if (++tickets === 2) return Response.json({}, { status: 503 });
+    return Response.json({ url: "https://storage.invalid/avatar" });
+  });
+  const session = new AbortController();
+  const cache = createProfileMediaCache(session.signal, () => "me");
+  const read = () => cache.readAvatar("peer", bannerId, session.signal);
+  const row = await read();
+  time += 59_999;
+  assert.equal(await read(), row);
+  assert.deepEqual([tickets, files], [1, 1]);
+  time++;
+  const [header, card] = await Promise.all([read(), read()]);
+  assert.equal(header, row);
+  assert.equal(card, row);
+  assert.deepEqual([tickets, files], [3, 1]);
+  session.abort();
+});
+
+test("аватар не выдаётся без подтверждения доступа, повторов при запрете и Retry-After нет", async (t) => {
+  let time = 100;
+  t.mock.method(Date, "now", () => time);
+  let status = 200;
+  let tickets = 0;
+  let files = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (!url.startsWith("/api/")) {
+      files++;
+      return new Response("photo");
+    }
+    tickets++;
+    return Response.json(
+      { url: "https://storage.invalid/avatar" },
+      {
+        status,
+        headers: status === 503 ? { "Retry-After": "30" } : {},
+      },
+    );
+  });
+  const session = new AbortController();
+  const cache = createProfileMediaCache(session.signal, () => "me");
+  const read = () => cache.readAvatar("peer", bannerId, session.signal);
+  const row = await read();
+  time += 60_000;
+  status = 503;
+  await assert.rejects(read(), { status });
+  await assert.rejects(read(), { status });
+  assert.equal(tickets, 2);
+  time += 30_000;
+  status = 200;
+  assert.equal(await read(), row);
+  time += 60_000;
+  status = 403;
+  await assert.rejects(read(), { status });
+  assert.deepEqual([tickets, files], [4, 1]);
+  status = 200;
+  assert.notEqual(await read(), row);
+  assert.deepEqual([tickets, files], [5, 2]);
+  session.abort();
+});
+
+test("смена аватара отменяет старую проверку и отключает закрытые компоненты", async (t) => {
+  let time = 0;
+  t.mock.method(Date, "now", () => time);
+  const pending = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  let tickets = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (!url.startsWith("/api/")) return new Response(url);
+    if (++tickets === 2) {
+      requested.resolve();
+      return pending.promise;
+    }
+    return Response.json({ url: "https://storage.invalid/avatar-" + tickets });
+  });
+  const session = new AbortController();
+  const cache = createProfileMediaCache(session.signal, () => "me");
+  const row = new AbortController();
+  const updates = [];
+  const first = await cache.readAvatar("peer", bannerId, row.signal, (photo) =>
+    updates.push(photo),
+  );
+  const offscreen = new AbortController();
+  await cache.readAvatar("peer", bannerId, offscreen.signal, () =>
+    assert.fail("закрытый компонент"),
+  );
+  offscreen.abort();
+  time += 60_000;
+  const old = cache.readAvatar("peer", bannerId, session.signal);
+  await requested.promise;
+  cache.invalidate("peer", "avatar");
+  const current = await cache.readAvatar("peer", posterId, session.signal);
+  pending.resolve(Response.json({ url: "https://storage.invalid/old" }));
+  await assert.rejects(old, { name: "AbortError" });
+  assert.deepEqual(updates, [first, undefined]);
+  assert.equal(
+    await cache.readAvatar("peer", posterId, session.signal),
+    current,
+  );
+  assert.equal(tickets, 3);
+  row.abort();
+  session.abort();
+});
+
 test("повторное открытие своего баннера использует один билет и один файл за сессию", async (t) => {
   let now = 100;
   t.mock.method(Date, "now", () => now);

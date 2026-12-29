@@ -8,17 +8,14 @@ import {
 } from "vue-router";
 import { ArrowLeft } from "@lucide/vue";
 import { getCurrentUser, humanError, login, register } from "../api";
+import { appQuery, passSession, resetSessionCheck } from "../sessionCheck";
 import ProfileSetup from "../components/ProfileSetup.vue";
 import { backSwipe, mobileLayout } from "../ui/mobileNavigation";
 
 const props = defineProps<{ kind: "login" | "register" }>();
 const router = useRouter();
 const route = useRoute();
-const returnQuery = computed(() =>
-  typeof route.query.to === "string" && typeof route.query.v === "string"
-    ? { to: route.query.to, v: route.query.v }
-    : {},
-);
+const returnQuery = computed(() => appQuery(route.query));
 function enterApp() {
   return router.replace({ path: "/app", query: returnQuery.value });
 }
@@ -92,12 +89,14 @@ async function submit() {
       registeredId = result.value.userId;
     }
     await login(email.value.trim(), password.value);
+    resetSessionCheck();
     const user = await getCurrentUser();
     if (registeredId && registeredId === user.id) {
       password.value = confirm.value = "";
       setupUserId.value = registeredId;
       return;
     }
+    passSession(user);
     await enterApp();
   } catch (cause) {
     error.value = humanError(cause);

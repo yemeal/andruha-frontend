@@ -4,6 +4,8 @@ import "../ui/messenger.css";
 import "../ui/chat-bubbles.css";
 import "../ui/presence.css";
 import "../ui/loading.css";
+import { firstChatPaint } from "../vitals";
+import { resetSessionCheck } from "../sessionCheck";
 import {
   computed,
   nextTick,
@@ -47,7 +49,6 @@ import {
 import {
   ApiError,
   findProfile,
-  getCurrentUser,
   getMyProfile,
   resolveShareLink,
   getPublicProfile,
@@ -242,8 +243,8 @@ function applyProfileSettings(value: ProfileSettings) {
 }
 const profileLoading = ref(true);
 const profileProblem = ref("");
-const sessionLoading = ref(true);
-const sessionError = ref("");
+const sessionError = String(route.meta.sessionError ?? "");
+const sessionLoading = ref(!sessionError);
 const screen = new AbortController();
 const mentionProfiles = createMentionProfiles(screen.signal);
 const touchPointer = window.matchMedia("(pointer: coarse)");
@@ -361,6 +362,13 @@ const activeGroup = computed(() =>
 );
 const search = ref("");
 const { chats, filtered } = useChats(messaging, () => user.value?.id, search);
+watch(
+  () => chats.value.length > 0,
+  (ready) => {
+    if (ready) firstChatPaint();
+  },
+  { flush: "post", once: true },
+);
 const confirmedHistory = computed(() =>
   [...(activeFeed.value?.messages.values() ?? [])].sort(
     (a, b) => a.position - b.position,
@@ -878,7 +886,10 @@ watch(
   },
   { flush: "post" },
 );
+let expandingHistory: HTMLElement | undefined;
 watch(virtualHistory, async () => {
+  // При ручной догрузке позицию уже восстанавливает showOlderMessages.
+  if (expandingHistory && expandingHistory === historyViewport.value) return;
   const viewport = historyViewport.value;
   if (
     !viewport ||
@@ -963,30 +974,18 @@ async function loadOwnProfile() {
   }
 }
 
-onMounted(async () => {
-  try {
-    user.value = await getCurrentUser(screen.signal);
-    if (screen.signal.aborted) return;
-    appearanceSettings.start(user.value.id);
-    messaging.start(user.value.id);
-    sessionLoading.value = false;
-    await loadOwnProfile();
-  } catch (cause) {
-    if (screen.signal.aborted) return;
-    if (
-      cause instanceof ApiError &&
-      (cause.status === 401 || cause.status === 403)
-    ) {
-      await router.replace({ path: "/login", query: shareQuery() });
-      return;
-    }
-    sessionError.value = humanError(cause);
-  } finally {
-    sessionLoading.value = false;
-  }
+onMounted(() => {
+  if (sessionError) return;
+  const initialUser = route.meta.initialUser as CurrentUser;
+  user.value = initialUser;
+  appearanceSettings.start(initialUser.id);
+  messaging.start(initialUser.id);
+  sessionLoading.value = false;
+  void loadOwnProfile();
 });
 
 function expireSession() {
+  resetSessionCheck(true);
   const pendingLink = shareQuery();
   shareRequest?.abort();
   screen.abort();
@@ -1941,16 +1940,22 @@ async function showOlderMessages() {
   const history = confirmedHistory.value;
   const first = historyIndex(history, historyStart.value);
   if (!first) return;
+  if (expandingHistory === viewport) return;
+  expandingHistory = viewport;
   const position = historyPosition(viewport);
   followHistoryEnd = false;
-  historyStarts.set(
-    id,
-    history[Math.max(0, first - VISIBLE_HISTORY_SIZE)].position,
-  );
-  await nextTick();
-  if (id === activeId.value) {
-    await restoreHistoryPosition(viewport, { ...position, atEnd: false });
-    updateHistoryScroll(viewport);
+  try {
+    historyStarts.set(
+      id,
+      history[Math.max(0, first - VISIBLE_HISTORY_SIZE)].position,
+    );
+    await nextTick();
+    if (id === activeId.value && viewport === historyViewport.value) {
+      await restoreHistoryPosition(viewport, { ...position, atEnd: false });
+      if (viewport === historyViewport.value) updateHistoryScroll(viewport);
+    }
+  } finally {
+    if (expandingHistory === viewport) expandingHistory = undefined;
   }
 }
 
@@ -2793,6 +2798,7 @@ async function signOut() {
   saveError.value = "";
   try {
     await logout();
+    resetSessionCheck(true);
     messaging.clearDrafts();
     messaging.stop(true);
     screen.abort();
@@ -3769,7 +3775,7 @@ function retry() {
           </div>
         </div>
       </template>
-      <div v-else class="empty-conversation">
+      <div v-else-if="!isMobile" class="empty-conversation">
         <div class="empty-center">
           <img
             src="/art/fox-plane.webp"

@@ -16,6 +16,15 @@ function designBook(): Plugin {
       });
     },
     async generateBundle() {
+      const fonts = new URL("../../src/fonts/", root);
+      for (const file of await readdir(fonts)) {
+        if (file.endsWith(".woff2"))
+          this.emitFile({
+            type: "asset",
+            fileName: "design-book/fonts/" + file,
+            source: await readFile(new URL(file, fonts)),
+          });
+      }
       const images = await readdir(new URL("images/", root));
       const files = [
         "index.html",
@@ -38,6 +47,7 @@ function designBook(): Plugin {
                 .toString("utf8")
                 .replaceAll("../../public/", "../")
                 .replaceAll("../../src/ui/", "")
+                .replaceAll("../../src/fonts/", "fonts/")
             : bytes;
         this.emitFile({
           type: "asset",

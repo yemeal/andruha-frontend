@@ -8,4 +8,21 @@ onUnmounted(() =>
 );
 </script>
 
-<template><RouterView /></template>
+<template>
+  <div v-if="!$route.matched.length" role="status" class="opening-app">
+    открываем…
+  </div>
+  <RouterView v-else />
+</template>
+
+<style scoped>
+.opening-app {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  font:
+    16px system-ui,
+    sans-serif;
+  color: var(--muted);
+}
+</style>
