@@ -195,3 +195,116 @@ test("чужой баннер повторно проверяет приватн
   });
   assert.equal(fetch.mock.callCount(), 4);
 });
+
+test("сбой прямой загрузки аватара повторяет проверку общего билета и файла", async (t) => {
+  let tickets = 0;
+  let files = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.startsWith("/api/")) {
+      tickets++;
+      return Response.json({
+        url: "https://storage.invalid/avatar-" + tickets,
+      });
+    }
+    if (++files === 1) throw new TypeError("network interrupted");
+    return new Response("photo");
+  });
+  const session = new AbortController();
+  t.after(() => session.abort());
+  const media = createProfileMediaCache(session.signal, () => "me");
+  const read = () => media.readAvatar("peer", bannerId, session.signal);
+  const [row, profile] = await Promise.all([read(), read()]);
+  assert.equal(row, profile);
+  assert.deepEqual([tickets, files], [2, 2]);
+});
+
+test("запрещённый signed GET получает новый билет, но не обходит запрет API", async (t) => {
+  let tickets = 0;
+  let files = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.startsWith("/api/")) {
+      if (++tickets === 2) return Response.json({}, { status: 403 });
+      return Response.json({ url: "https://storage.invalid/banner" });
+    }
+    files++;
+    return new Response(null, { status: 403 });
+  });
+  const session = new AbortController();
+  t.after(() => session.abort());
+  const media = createProfileMediaCache(session.signal, () => "me");
+  await assert.rejects(
+    media.readBanner("peer", bannerId, false, session.signal),
+    { status: 403 },
+  );
+  assert.deepEqual([tickets, files], [2, 1]);
+});
+
+test(
+  "баннер восстанавливается после недоступного хранилища без новой навигации",
+  { timeout: 7000 },
+  async (t) => {
+    let tickets = 0;
+    let files = 0;
+    t.mock.method(globalThis, "fetch", async (url) => {
+      if (url.startsWith("/api/")) {
+        tickets++;
+        return Response.json({
+          url: "https://storage.invalid/banner-" + tickets,
+        });
+      }
+      if (++files <= 2) return Response.json({}, { status: 503 });
+      return new Response("banner");
+    });
+    const session = new AbortController();
+    t.after(() => session.abort());
+    const media = createProfileMediaCache(session.signal, () => "me");
+    const updates = [];
+    const recovered = Promise.withResolvers();
+    await assert.rejects(
+      media.readBanner("peer", bannerId, false, session.signal, (blob) => {
+        updates.push(blob);
+        if (blob) recovered.resolve(blob);
+      }),
+      /GET 503/,
+    );
+    assert.deepEqual([tickets, files], [2, 2]);
+    assert.deepEqual(updates, [undefined]);
+    const blob = await recovered.promise;
+    assert.equal(await blob.text(), "banner");
+    assert.deepEqual([tickets, files], [3, 3]);
+    assert.deepEqual(updates, [undefined, blob]);
+  },
+);
+
+test("Retry-After signed GET не сокращается, закрытый баннер не обновляется", async (t) => {
+  let now = 100;
+  t.mock.method(Date, "now", () => now);
+  let tickets = 0;
+  let files = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.startsWith("/api/")) {
+      tickets++;
+      return Response.json({ url: "https://storage.invalid/banner" });
+    }
+    files++;
+    return Response.json({}, { status: 503, headers: { "Retry-After": "30" } });
+  });
+  const session = new AbortController();
+  t.after(() => session.abort());
+  const panel = new AbortController();
+  const media = createProfileMediaCache(session.signal, () => "me");
+  const updates = [];
+  await assert.rejects(
+    media.readBanner("peer", bannerId, false, panel.signal, (blob) =>
+      updates.push(blob),
+    ),
+    /GET 503/,
+  );
+  media.retryMedia(true);
+  assert.deepEqual([tickets, files], [1, 1]);
+  panel.abort();
+  now += 30_001;
+  media.retryMedia(false);
+  assert.deepEqual([tickets, files], [1, 1]);
+  assert.deepEqual(updates, [undefined]);
+});

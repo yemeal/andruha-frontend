@@ -1,50 +1,91 @@
 import { ApiError, getAvatarDownload, getBannerDownload } from "../api";
-import { fetchMedia } from "./media";
+import { fetchMedia, MediaDownloadError } from "./media";
 import type { BrowserCache, MediaKey } from "./browserCache";
 
-type AvatarUpdate = (blob: Blob | undefined) => void;
+type MediaUpdate = (blob: Blob | undefined) => void;
 export type ProfileAvatarReader = (
   userId: string,
   objectId: string,
   signal: AbortSignal,
-  onUpdate?: AvatarUpdate,
+  onUpdate?: MediaUpdate,
 ) => Promise<Blob>;
 export type ProfileBannerReader = (
   userId: string,
   objectId: string,
   poster: boolean,
   signal: AbortSignal,
+  onUpdate?: MediaUpdate,
 ) => Promise<Blob>;
 
 const MAX_BYTES = 24 * 1024 ** 2;
 const MAX_COUNT = 128;
 const AUTHORIZATION_WINDOW = 60_000;
 const TRANSIENT_ERRORS = [0, 408, 500, 502, 503, 504];
-const AVATAR_RETRY_COOLDOWN = 3_000;
+const RETRY_COOLDOWN = 3_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type MediaKind = "avatar" | "banner" | "poster";
+type RetryError = ApiError | MediaDownloadError;
+type Failure = {
+  userId: string;
+  objectId: string;
+  kind: MediaKind;
+  until: number;
+  error: RetryError;
+  autoRetry: boolean;
+};
 export const PROFILE_PREFIX = "profile:";
 
-// Повтор входит в общий запрос всех видимых копий аватара. Не продлеваем
-// доступ по старому билету и не повторяем отказ или ограничение сервера.
-async function avatarTicket(
+function transient(error: unknown): error is RetryError {
+  return (
+    (error instanceof ApiError || error instanceof MediaDownloadError) &&
+    TRANSIENT_ERRORS.includes(error.status)
+  );
+}
+
+async function waitRetry(signal: AbortSignal) {
+  signal.throwIfAborted();
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, 300);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+// Повторяем общий запрос билета И файла. Отказ API менять нельзя;
+// отказ S3 403 иногда означает просроченный билет, поэтому получаем новый
+// билет один раз, но не обходим проверку прав.
+async function authorizedMedia(
   userId: string,
   objectId: string,
+  kind: MediaKind,
   signal: AbortSignal,
+  cached?: Blob,
 ) {
+  async function attempt() {
+    const ticket =
+      kind === "avatar"
+        ? await getAvatarDownload(userId, objectId, signal)
+        : await getBannerDownload(userId, objectId, kind === "poster", signal);
+    const authorizedAt = Date.now();
+    const blob = cached ?? (await fetchMedia(ticket, signal));
+    return { blob, authorizedAt };
+  }
   try {
-    return await getAvatarDownload(userId, objectId, signal);
+    return await attempt();
   } catch (error) {
-    if (
-      !(error instanceof ApiError) ||
-      !TRANSIENT_ERRORS.includes(error.status) ||
-      error.retryAt > Date.now()
-    )
+    const canRefresh =
+      error instanceof MediaDownloadError && error.status === 403;
+    if (!(transient(error) || canRefresh) || error.retryAt > Date.now())
       throw error;
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    signal.throwIfAborted();
-    return getAvatarDownload(userId, objectId, signal);
+    await waitRetry(signal);
+    return attempt();
   }
 }
 
@@ -56,16 +97,9 @@ export function createProfileMediaCache(
   storage?: () => BrowserCache | undefined,
 ) {
   const cache = new Map<string, { blob: Blob; authorizedAt: number }>();
-  const avatars = new Map<string, Set<AvatarUpdate>>();
-  const unavailable = new Map<
-    string,
-    {
-      userId: string;
-      objectId: string;
-      until: number;
-      error: ApiError;
-    }
-  >();
+  const listeners = new Map<string, Set<MediaUpdate>>();
+  const unavailable = new Map<string, Failure>();
+  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const pending = new Map<
     string,
     { controller: AbortController; result: Promise<Blob> }
@@ -73,7 +107,49 @@ export function createProfileMediaCache(
   let bytes = 0;
 
   function publish(key: string, blob?: Blob) {
-    avatars.get(key)?.forEach((update) => update(blob));
+    listeners.get(key)?.forEach((update) => update(blob));
+  }
+
+  function stopRetry(key: string) {
+    clearTimeout(retryTimers.get(key));
+    retryTimers.delete(key);
+  }
+
+  function removeFailure(key: string) {
+    stopRetry(key);
+    unavailable.delete(key);
+  }
+
+  // После двух коротких неудачных попыток один отложенный повтор на
+  // всё медиа, пока есть подписчики. Далее только новый вызов или возврат
+  // сети/вкладки. Retry-After не сокращаем и не запускаем циклический polling.
+  function scheduleRetry(key: string) {
+    const failed = unavailable.get(key);
+    if (!failed?.autoRetry || !listeners.has(key) || retryTimers.has(key))
+      return;
+    retryTimers.set(
+      key,
+      setTimeout(
+        () => {
+          retryTimers.delete(key);
+          if (session.aborted || unavailable.get(key) !== failed) return;
+          if (!listeners.has(key)) return;
+          if (Date.now() < failed.until) {
+            scheduleRetry(key);
+            return;
+          }
+          retry(key, failed);
+        },
+        Math.max(0, Math.min(failed.until - Date.now(), 2_147_483_647)),
+      ),
+    );
+  }
+
+  function retry(key: string, failed: Failure) {
+    removeFailure(key);
+    void read(failed.userId, failed.objectId, failed.kind, session, true).catch(
+      () => {},
+    );
   }
 
   function remove(key: string) {
@@ -90,9 +166,8 @@ export function createProfileMediaCache(
       return true;
     }
     for (const key of cache.keys()) if (matches(key)) remove(key);
-    for (const key of unavailable.keys())
-      if (matches(key)) unavailable.delete(key);
-    for (const key of avatars.keys()) if (matches(key)) publish(key);
+    for (const key of unavailable.keys()) if (matches(key)) removeFailure(key);
+    for (const key of listeners.keys()) if (matches(key)) publish(key);
     for (const [key, task] of pending) {
       if (!matches(key)) continue;
       pending.delete(key);
@@ -100,18 +175,23 @@ export function createProfileMediaCache(
     }
   }
 
+  function mediaKey(userId: string, objectId: string, kind: MediaKind) {
+    return `${userId}/${kind === "avatar" ? "avatar" : "banner"}/${objectId}`;
+  }
+
   async function read(
     userId: string,
     objectId: string,
     kind: MediaKind,
     signal: AbortSignal,
+    retried = false,
   ) {
     session.throwIfAborted();
     signal.throwIfAborted();
     if (!UUID.test(objectId))
       throw new Error("invalid profile media identifier");
     const category = kind === "avatar" ? "avatar" : "banner";
-    const key = `${userId}/${category}/${objectId}`;
+    const key = mediaKey(userId, objectId, kind);
     const diskKey: MediaKey = [PROFILE_PREFIX + userId, category, objectId];
     function authorized(at: number) {
       const age = Date.now() - at;
@@ -129,8 +209,11 @@ export function createProfileMediaCache(
     // запросов после сбоя и не обходит Retry-After.
     const failure = unavailable.get(key);
     if (failure) {
-      if (Date.now() < failure.until) throw failure.error;
-      unavailable.delete(key);
+      if (Date.now() < failure.until) {
+        scheduleRetry(key);
+        throw failure.error;
+      }
+      removeFailure(key);
     }
     let task = pending.get(key);
     if (!task) {
@@ -142,21 +225,15 @@ export function createProfileMediaCache(
           let entry = cached ?? (disk && (await disk.getEntry(diskKey)));
           requestSignal.throwIfAborted();
           if (!entry || !authorized(entry.authorizedAt)) {
-            const ticket =
-              kind === "avatar"
-                ? await avatarTicket(userId, objectId, requestSignal)
-                : await getBannerDownload(
-                    userId,
-                    objectId,
-                    kind === "poster",
-                    requestSignal,
-                  );
-            const authorizedAt = Date.now();
-            const blob =
-              entry?.blob ?? (await fetchMedia(ticket, requestSignal));
+            entry = await authorizedMedia(
+              userId,
+              objectId,
+              kind,
+              requestSignal,
+              entry?.blob,
+            );
             requestSignal.throwIfAborted();
-            entry = { blob, authorizedAt };
-            void disk?.put(diskKey, blob, authorizedAt);
+            void disk?.put(diskKey, entry.blob, entry.authorizedAt);
           }
           requestSignal.throwIfAborted();
           remove(key);
@@ -165,32 +242,31 @@ export function createProfileMediaCache(
           bytes += blob.size;
           while (bytes > MAX_BYTES || cache.size > MAX_COUNT)
             remove(cache.keys().next().value!);
-          if (kind === "avatar") publish(key, blob);
+          publish(key, blob);
           return blob;
         } catch (error) {
           if (!requestSignal.aborted) {
-            if (kind === "avatar") {
-              publish(key);
-              if (
-                error instanceof ApiError &&
-                (TRANSIENT_ERRORS.includes(error.status) ||
-                  error.status === 429)
-              ) {
-                unavailable.set(key, {
-                  userId,
-                  objectId,
-                  until: Math.max(
-                    Date.now() + AVATAR_RETRY_COOLDOWN,
-                    error.retryAt,
-                  ),
-                  error,
-                });
-                if (unavailable.size > MAX_COUNT)
-                  unavailable.delete(unavailable.keys().next().value!);
-              }
+            publish(key);
+            if (
+              transient(error) ||
+              ((error instanceof ApiError ||
+                error instanceof MediaDownloadError) &&
+                error.status === 429)
+            ) {
+              unavailable.set(key, {
+                userId,
+                objectId,
+                kind,
+                until: Math.max(Date.now() + RETRY_COOLDOWN, error.retryAt),
+                error,
+                autoRetry: !retried,
+              });
+              if (unavailable.size > MAX_COUNT)
+                removeFailure(unavailable.keys().next().value!);
+              scheduleRetry(key);
             }
-            // При сбое оставляем только байты с прежним временем доступа.
-            // Их можно использовать после успешной проверки того же UUID.
+            // Только отказ API является отзывом доступа. При сетевом
+            // сбое оставляем байты со старым временем авторизации.
             if (
               error instanceof ApiError &&
               [401, 403, 404, 410].includes(error.status)
@@ -212,49 +288,62 @@ export function createProfileMediaCache(
     return blob;
   }
 
-  function retryAvatars(online: boolean) {
+  function retryMedia(online: boolean) {
     for (const [key, failed] of unavailable) {
-      if (!avatars.has(key)) continue;
+      if (!listeners.has(key)) continue;
       if (Date.now() < failed.until && !(online && failed.error.status === 0))
         continue;
-      unavailable.delete(key);
-      // read сам обновит все подписанные копии и обработает повторный сбой.
-      void read(failed.userId, failed.objectId, "avatar", session).catch(
-        () => {},
-      );
+      retry(key, failed);
     }
   }
 
-  const readAvatar: ProfileAvatarReader = (id, objectId, signal, onUpdate) => {
+  function subscribe(
+    id: string,
+    objectId: string,
+    kind: MediaKind,
+    signal: AbortSignal,
+    onUpdate?: MediaUpdate,
+  ) {
     if (onUpdate && !session.aborted && !signal.aborted) {
-      const key = `${id}/avatar/${objectId}`;
-      const listeners = avatars.get(key) ?? new Set<AvatarUpdate>();
-      avatars.set(key, listeners);
-      listeners.add(onUpdate);
+      const key = mediaKey(id, objectId, kind);
+      const updates = listeners.get(key) ?? new Set<MediaUpdate>();
+      listeners.set(key, updates);
+      updates.add(onUpdate);
       signal.addEventListener(
         "abort",
         () => {
-          listeners.delete(onUpdate);
-          if (!listeners.size) avatars.delete(key);
+          updates.delete(onUpdate);
+          if (!updates.size) {
+            listeners.delete(key);
+            stopRetry(key);
+          }
         },
         { once: true },
       );
     }
-    return read(id, objectId, "avatar", signal);
-  };
-  const readBanner: ProfileBannerReader = (id, objectId, poster, signal) =>
-    read(id, objectId, poster ? "poster" : "banner", signal);
+    return read(id, objectId, kind, signal);
+  }
+
+  const readAvatar: ProfileAvatarReader = (id, objectId, signal, onUpdate) =>
+    subscribe(id, objectId, "avatar", signal, onUpdate);
+  const readBanner: ProfileBannerReader = (
+    id,
+    objectId,
+    poster,
+    signal,
+    onUpdate,
+  ) => subscribe(id, objectId, poster ? "poster" : "banner", signal, onUpdate);
 
   session.addEventListener(
     "abort",
     () => {
       cache.clear();
-      unavailable.clear();
-      avatars.clear();
+      for (const key of unavailable.keys()) removeFailure(key);
+      listeners.clear();
       pending.clear();
       bytes = 0;
     },
     { once: true },
   );
-  return { readAvatar, readBanner, retryAvatars, invalidate };
+  return { readAvatar, readBanner, retryMedia, invalidate };
 }

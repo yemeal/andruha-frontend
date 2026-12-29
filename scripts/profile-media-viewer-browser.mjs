@@ -8,6 +8,7 @@ const peerId = "01941000-0000-7000-8000-000000000005";
 const directId = "01941000-0000-7000-8000-000000000006";
 const now = "2026-12-07T04:05:00Z";
 const avatar = "01941000-0000-7000-8000-000000000004";
+const peerBanner = "01941000-0000-7000-8000-000000000007";
 const profile = {
   user_id: userId,
   display_name: "Владелец фото",
@@ -46,6 +47,7 @@ const peer = {
   user_id: peerId,
   username: "peer_test",
   display_name: "Собеседник",
+  banner: { kind: "file", object_id: peerBanner },
 };
 const engine = process.env.PROFILE_ENGINE === "webkit" ? webkit : chromium;
 const browser = await engine.launch(
@@ -60,6 +62,8 @@ try {
     let peerTickets = 0;
     let peerFiles = 0;
     let peerTicketStatus = 200;
+    let peerBannerTickets = 0;
+    let peerBannerFiles = 0;
     const context = await browser.newContext({
       viewport: mobile
         ? { width: 390, height: 844 }
@@ -70,9 +74,17 @@ try {
       reducedMotion: "no-preference",
     });
     await context.routeWebSocket(/\/ws(?:[/?]|$)/, (ws) => journalSocket(ws));
+    // Сбой именно при скачивании файла, уже после успешной проверки прав.
+    await context.route(/\/art\/fox-front\.webp\?banner$/, (route) => {
+      if (++peerBannerFiles === 1) return route.fulfill({ status: 503 });
+      return route.continue();
+    });
     await context.route("**/api/**", (route) => {
       const path = new URL(route.request().url()).pathname;
       const peerTicket = path === `/api/v1/profiles/${peerId}/avatar/download`;
+      const bannerTicket =
+        path === `/api/v1/profiles/${peerId}/banner/download`;
+      if (bannerTicket) peerBannerTickets++;
       if (peerTicket) {
         peerTickets++;
         const status = peerTicketStatus;
@@ -85,7 +97,7 @@ try {
         avatar_key: remoteAvatarVisible ? avatar : null,
       };
       const ticket = {
-        url: `${origin}/art/fox-front.webp${peerTicket ? "?peer" : ""}`,
+        url: `${origin}/art/fox-front.webp${peerTicket ? "?peer" : bannerTicket ? "?banner" : ""}`,
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       };
       const data = {
@@ -110,6 +122,7 @@ try {
           nextCursor: null,
         },
         [`/api/v1/profiles/${userId}/avatar/download`]: ticket,
+        [`/api/v1/profiles/${peerId}/banner/download`]: ticket,
         ...(remoteAvatarVisible && {
           [`/api/v1/profiles/${peerId}/avatar/download`]: ticket,
         }),
@@ -327,6 +340,10 @@ try {
     await page.locator(".chat-summary").click();
     await verifyPhoto(page.locator(".peer-pane button.portrait-photo"));
     assert.deepEqual([peerTickets, peerFiles], [3, 1]);
+    await page
+      .locator(".peer-pane .banner-picture img.banner-ready")
+      .waitFor({ timeout: 6000 });
+    assert.deepEqual([peerBannerTickets, peerBannerFiles], [2, 2]);
     await page.locator(".peer-pane .peer-close").click();
     await portrait.waitFor({ state: "detached" });
     // Потеря связи длится дольше повтора. При возвращении сети карточка
@@ -363,7 +380,8 @@ try {
     await page.evaluate(() => {
       const decode = HTMLImageElement.prototype.decode;
       HTMLImageElement.prototype.decode = function () {
-        return this.closest(".chat-avatar") && this.naturalWidth
+        return this.closest(".chat-avatar, .banner-picture") &&
+          this.naturalWidth
           ? Promise.reject(
               new DOMException("decode interrupted", "EncodingError"),
             )
@@ -375,6 +393,7 @@ try {
     await header.locator("img.photo-ready").waitFor({ state: "attached" });
     if (!mobile) await row.locator("img.photo-ready").waitFor();
     assert.deepEqual([peerTickets, peerFiles], [8, 2]);
+    await page.locator(".peer-pane .banner-picture img.banner-ready").waitFor();
     await page.locator(".peer-pane .peer-close").click();
     remoteAvatarVisible = false;
     await page.goto(`${origin}/app`);
