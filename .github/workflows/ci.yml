@@ -10,6 +10,8 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  IMAGE_NAME: local/${{ github.event.repository.name }}:ci
 jobs:
   secret-scan:
     name: Secret scan
@@ -38,3 +40,58 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
+
+  build:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    needs: [secret-scan, quality]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+      packages: read
+    outputs:
+      digest: ${{ steps.runtime.outputs.digest }}
+      key: ${{ steps.runtime.outputs.key }}
+      origin: ${{ steps.runtime.outputs.origin }}
+      reused: ${{ steps.runtime.outputs.reused }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve verified image or build once
+        id: runtime
+        uses: yemeal/andruha-messenger/.github/actions/build-runtime@8d32dd28b9e9f08996bd3d668002d0ef7fc8636f
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
+        with:
+          version: v0.77.0
+      - name: Verify static runtime and scan the exact image
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --network none "$IMAGE_NAME" -t
+          trivy image --image-src docker --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE_NAME"
+          trivy image --image-src docker --scanners secret --exit-code 1 "$IMAGE_NAME"
+
+  runtime:
+    name: Runtime
+    needs: [secret-scan, quality, build]
+    if: >-
+      success() && github.event_name == 'push' && github.ref_protected &&
+      github.repository == 'yemeal/andruha-frontend' &&
+      github.workflow_ref == format('{0}/.github/workflows/ci.yml@{1}', github.repository, github.ref) &&
+      (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/prod')
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: yemeal/andruha-messenger/.github/workflows/publish-runtime.yml@8d32dd28b9e9f08996bd3d668002d0ef7fc8636f
+    with:
+      policy_sha: '8d32dd28b9e9f08996bd3d668002d0ef7fc8636f'
+      digest: ${{ needs.build.outputs.digest }}
+      key: ${{ needs.build.outputs.key }}
+      reused: ${{ needs.build.outputs.reused }}
+      origin: ${{ needs.build.outputs.origin }}

@@ -1,0 +1,10 @@
+services:
+  frontend:
+    build:
+      context: .
+      target: runtime
+      args:
+        APK_PACKAGES_SHA256: '085ae67ca75eed4eed55e4f431d714406d8878df1be6d60faed3021888f70f8b'
+      additional_contexts:
+        node-base: docker-image://docker.io/library/node:24-bookworm-slim
+        nginx-base: docker-image://docker.io/library/nginx:1.30.7-alpine3.24
