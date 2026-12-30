@@ -7,6 +7,9 @@ COPY . .
 RUN npm run build && rm -rf dist/design-book && find dist -name '*.map' -delete
 
 FROM nginx-base AS runtime
+ARG APK_PACKAGES_SHA256
+RUN apk upgrade --no-cache \
+    && apk info -v | LC_ALL=C sort | sha256sum | grep -Fxq "$APK_PACKAGES_SHA256  -"
 COPY static.nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /app/dist /srv
 USER nginx
